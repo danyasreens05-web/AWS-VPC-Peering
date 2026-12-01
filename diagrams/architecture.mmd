@@ -1,0 +1,43 @@
+flowchart TB
+    subgraph VPCA["VPC A — 10.10.0.0/16"]
+        direction TB
+        subgraph PubA["ewb-a-public — 10.10.1.0/24"]
+            Bastion["ewb-bastion\n10.10.1.10\nPublic IP: yes\nSG: ewb-sg-bastion"]
+        end
+        subgraph PrivA["ewb-a-private — 10.10.2.0/24"]
+            AppA["ewb-app-a\n10.10.2.10\nPublic IP: no\nSG: ewb-sg-app-a"]
+        end
+        IGW["ewb-igw-a\nInternet Gateway"]
+        RTApub["ewb-rt-a-public\n0.0.0.0/0 → IGW\n10.20.0.0/16 → pcx"]
+        RTApriv["ewb-rt-a-private\n10.20.0.0/16 → pcx"]
+    end
+
+    subgraph VPCB["VPC B — 10.20.0.0/16"]
+        direction TB
+        subgraph PrivB["ewb-b-private — 10.20.1.0/24"]
+            AppB["ewb-app-b\n10.20.1.10\nPublic IP: no\nSG: ewb-sg-app-b"]
+        end
+        RTBpriv["ewb-rt-b-private\n10.10.0.0/16 → pcx"]
+    end
+
+    Internet["Internet / Student Laptop"]
+
+    Internet -->|"SSH:22 /32"| Bastion
+    IGW --> Internet
+    Bastion -->|"SSH:22 10.10.1.10/32"| AppA
+    Bastion -->|"SSH:22 10.10.1.10/32 via ProxyJump"| AppB
+    AppB -->|"ICMP:8 10.10.2.10/32"| AppA
+    AppA -->|"ICMP:8 10.20.1.10/32"| AppB
+
+    RTApub -.->|"routes"| Bastion
+    RTApriv -.->|"routes"| AppA
+    RTBpriv -.->|"routes"| AppB
+
+    VPCA <==|"VPC Peering\npcx ewb-a-b-peer\nActive"| VPCB
+
+    style VPCA fill:#fff3e0,stroke:#ff9900,stroke-width:2px
+    style VPCB fill:#e3f2fd,stroke:#14213d,stroke-width:2px
+    style Bastion fill:#ffe0b2,stroke:#ff9900
+    style AppA fill:#c8e6c9,stroke:#388e3c
+    style AppB fill:#c8e6c9,stroke:#388e3c
+    style IGW fill:#ffcc80,stroke:#ff9900

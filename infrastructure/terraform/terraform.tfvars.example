@@ -1,0 +1,19 @@
+region           = "ap-south-1"
+vpc_a_cidr       = "10.10.0.0/16"
+public_subnet_cidr  = "10.10.1.0/24"
+private_a_cidr      = "10.10.2.0/24"
+vpc_b_cidr       = "10.20.0.0/16"
+private_b_cidr      = "10.20.1.0/24"
+bastion_ip       = "10.10.1.10"
+app_a_ip         = "10.10.2.10"
+app_b_ip         = "10.20.1.10"
+instance_type    = "t3.micro"
+key_name         = "ewb-lab"
+
+# REQUIRED – no defaults
+student_name      = "your-name-here"
+my_public_ip_cidr = "203.0.113.10/32"   # find yours: curl ifconfig.me
+
+# Phase toggle
+enable_peering               = false   # set true after the baseline test
+app_b_icmp_from_app_a_enabled = true   # set false for the controlled-failure test

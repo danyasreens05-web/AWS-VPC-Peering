@@ -1,0 +1,18 @@
+locals {
+  vpc_a_name        = "ewb-vpc-a"
+  vpc_b_name        = "ewb-vpc-b"
+  public_subnet     = "ewb-a-public"
+  private_a_subnet  = "ewb-a-private"
+  private_b_subnet  = "ewb-b-private"
+  igw_name          = "ewb-igw-a"
+  rt_a_public       = "ewb-rt-a-public"
+  rt_a_private      = "ewb-rt-a-private"
+  rt_b_private      = "ewb-rt-b-private"
+  sg_bastion        = "ewb-sg-bastion"
+  sg_app_a          = "ewb-sg-app-a"
+  sg_app_b          = "ewb-sg-app-b"
+  bastion_name      = "ewb-bastion"
+  app_a_name        = "ewb-app-a"
+  app_b_name        = "ewb-app-b"
+  peering_name      = "ewb-a-b-peer"
+}

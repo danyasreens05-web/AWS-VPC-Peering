@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2025-01-15T09:30:00Z",
+  "region": "ap-south-1",
+  "phase": "peering",
+  "sample": true,
+  "vpcs": [
+    { "name": "ewb-vpc-a", "id": "vpc-EXAMPLE0001", "cidr": "10.10.0.0/16", "state": "available" },
+    { "name": "ewb-vpc-b", "id": "vpc-EXAMPLE0002", "cidr": "10.20.0.0/16", "state": "available" }
+  ],
+  "subnets": [
+    { "name": "ewb-a-public", "id": "subnet-EXAMPL0001", "vpcId": "vpc-EXAMPLE0001", "cidr": "10.10.1.0/24", "az": "ap-south-1a", "mapPublicIpOnLaunch": false },
+    { "name": "ewb-a-private", "id": "subnet-EXAMPL0002", "vpcId": "vpc-EXAMPLE0001", "cidr": "10.10.2.0/24", "az": "ap-south-1a", "mapPublicIpOnLaunch": false },
+    { "name": "ewb-b-private", "id": "subnet-EXAMPL0003", "vpcId": "vpc-EXAMPLE0002", "cidr": "10.20.1.0/24", "az": "ap-south-1a", "mapPublicIpOnLaunch": false }
+  ],
+  "internetGateways": [
+    { "name": "ewb-igw-a", "id": "igw-EXAMPLE0001", "attachedVpcId": "vpc-EXAMPLE0001", "state": "attached" }
+  ],
+  "routeTables": [
+    {
+      "name": "ewb-rt-a-public", "id": "rtb-EXAMPLE0001", "vpcId": "vpc-EXAMPLE0001",
+      "associatedSubnetIds": ["subnet-EXAMPL0001"],
+      "routes": [
+        { "destination": "10.10.0.0/16", "target": "local", "state": "active" },
+        { "destination": "0.0.0.0/0", "target": "igw-EXAMPLE0001", "state": "active" },
+        { "destination": "10.20.0.0/16", "target": "pcx-EXAMPLE0001", "state": "active" }
+      ]
+    },
+    {
+      "name": "ewb-rt-a-private", "id": "rtb-EXAMPLE0002", "vpcId": "vpc-EXAMPLE0001",
+      "associatedSubnetIds": ["subnet-EXAMPL0002"],
+      "routes": [
+        { "destination": "10.10.0.0/16", "target": "local", "state": "active" },
+        { "destination": "10.20.0.0/16", "target": "pcx-EXAMPLE0001", "state": "active" }
+      ]
+    },
+    {
+      "name": "ewb-rt-b-private", "id": "rtb-EXAMPLE0003", "vpcId": "vpc-EXAMPLE0002",
+      "associatedSubnetIds": ["subnet-EXAMPL0003"],
+      "routes": [
+        { "destination": "10.20.0.0/16", "target": "local", "state": "active" },
+        { "destination": "10.10.0.0/16", "target": "pcx-EXAMPLE0001", "state": "active" }
+      ]
+    }
+  ],
+  "securityGroups": [
+    {
+      "name": "ewb-sg-bastion", "id": "sg-EXAMPLE0001", "vpcId": "vpc-EXAMPLE0001",
+      "rules": [
+        { "direction": "inbound", "protocol": "tcp", "fromPort": 22, "toPort": 22, "source": "203.0.113.10/32", "description": "SSH from student public IP only" },
+        { "direction": "outbound", "protocol": "-1", "fromPort": -1, "toPort": -1, "source": "0.0.0.0/0", "description": "Allow all egress" }
+      ]
+    },
+    {
+      "name": "ewb-sg-app-a", "id": "sg-EXAMPLE0002", "vpcId": "vpc-EXAMPLE0001",
+      "rules": [
+        { "direction": "inbound", "protocol": "tcp", "fromPort": 22, "toPort": 22, "source": "10.10.1.10/32", "description": "SSH from the bastion private IP only" },
+        { "direction": "inbound", "protocol": "icmp", "fromPort": 8, "toPort": 0, "source": "10.20.1.10/32", "description": "ICMP Echo Request from App-B (reverse ping)" },
+        { "direction": "outbound", "protocol": "-1", "fromPort": -1, "toPort": -1, "source": "0.0.0.0/0", "description": "Allow all egress" }
+      ]
+    },
+    {
+      "name": "ewb-sg-app-b", "id": "sg-EXAMPLE0003", "vpcId": "vpc-EXAMPLE0002",
+      "rules": [
+        { "direction": "inbound", "protocol": "tcp", "fromPort": 22, "toPort": 22, "source": "10.10.1.10/32", "description": "SSH from the bastion private IP only" },
+        { "direction": "inbound", "protocol": "icmp", "fromPort": 8, "toPort": 0, "source": "10.10.2.10/32", "description": "ICMP Echo Request from App-A (forward ping)" },
+        { "direction": "outbound", "protocol": "-1", "fromPort": -1, "toPort": -1, "source": "0.0.0.0/0", "description": "Allow all egress" }
+      ]
+    }
+  ],
+  "instances": [
+    { "name": "ewb-bastion", "id": "i-EXAMPLE0001", "state": "running", "privateIp": "10.10.1.10", "publicIp": "13.232.45.67", "subnetId": "subnet-EXAMPL0001", "securityGroupIds": ["sg-EXAMPLE0001"], "instanceType": "t3.micro" },
+    { "name": "ewb-app-a", "id": "i-EXAMPLE0002", "state": "running", "privateIp": "10.10.2.10", "publicIp": null, "subnetId": "subnet-EXAMPL0002", "securityGroupIds": ["sg-EXAMPLE0002"], "instanceType": "t3.micro" },
+    { "name": "ewb-app-b", "id": "i-EXAMPLE0003", "state": "running", "privateIp": "10.20.1.10", "publicIp": null, "subnetId": "subnet-EXAMPL0003", "securityGroupIds": ["sg-EXAMPLE0003"], "instanceType": "t3.micro" }
+  ],
+  "peering": {
+    "id": "pcx-EXAMPLE0001",
+    "name": "ewb-a-b-peer",
+    "statusCode": "active",
+    "statusMessage": "Active",
+    "requesterVpcId": "vpc-EXAMPLE0001",
+    "accepterVpcId": "vpc-EXAMPLE0002",
+    "requesterCidr": "10.10.0.0/16",
+    "accepterCidr": "10.20.0.0/16"
+  }
+}
