@@ -1,10 +1,7 @@
-import { useState } from 'react';
-import { PLAN } from '@/config/plan';
+import { useState, type KeyboardEvent } from 'react';
 import { useApp } from '@/hooks/useApp';
-import { derivePhase } from '@/utils/validate';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
 import { X } from 'lucide-react';
 import { cn } from '@/utils/cn';
 
@@ -22,7 +19,6 @@ export function ArchitectureDiagram() {
   const [view, setView] = useState<'phase1' | 'phase2'>('phase2');
   const [selected, setSelected] = useState<NodeInfo | null>(null);
 
-  const phase = derivePhase(inventory);
   const peeringActive = inventory?.peering?.statusCode === 'active';
 
   const vpcAId = inventory?.vpcs.find((v) => v.name === 'ewb-vpc-a')?.id;
@@ -32,6 +28,38 @@ export function ArchitectureDiagram() {
   const appA = inventory?.instances.find((i) => i.name === 'ewb-app-a');
   const appB = inventory?.instances.find((i) => i.name === 'ewb-app-b');
   const peering = inventory?.peering;
+  const displayState = (value: string | undefined) => value && value !== 'unknown' ? value : 'Unknown / not supplied';
+  const displayPublicIp = (value: string | null | undefined) => value === undefined ? 'Unknown / not supplied' : value || 'None';
+  const routeTable = (name: string) => inventory?.routeTables.find((table) => table.name === name);
+  const routeLines = (name: string) => {
+    if (!inventory) return ['Configured routes; no imported route evidence'];
+    const table = routeTable(name);
+    if (!table?.routes.length) return ['Unknown / not supplied'];
+    return table.routes.map((route) => `${route.destination} → ${route.target} (${route.state})`);
+  };
+  const hasActivePeerRoute = (name: string, destination: string) =>
+    Boolean(peering && routeTable(name)?.routes.some((route) =>
+      route.destination === destination && route.target === peering.id && route.state === 'active',
+    ));
+  const peerRoutesActive = hasActivePeerRoute('ewb-rt-a-private', '10.20.0.0/16')
+    && hasActivePeerRoute('ewb-rt-b-private', '10.10.0.0/16');
+  const peeringPathActive = peeringActive && peerRoutesActive;
+  const peeringPathLabel = peeringActive
+    ? peerRoutesActive ? 'Active · routes verified' : 'Active · routes incomplete'
+    : peering?.statusCode || (inventory ? 'Unknown / not supplied' : 'Not established');
+  const nodeInteraction = (node: NodeInfo) => ({
+    role: 'button' as const,
+    tabIndex: 0,
+    'aria-label': `Show details for ${node.label}`,
+    className: 'topology-node',
+    onClick: () => setSelected(node),
+    onKeyDown: (event: KeyboardEvent<SVGGElement>) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        setSelected(node);
+      }
+    },
+  });
 
   const nodes: Record<NodeId, NodeInfo> = {
     laptop: {
@@ -55,7 +83,7 @@ export function ArchitectureDiagram() {
         { key: 'Public IP', value: 'Yes (public IPv4)' },
         { key: 'SG', value: 'ewb-sg-bastion (SSH 22 from student IP /32)' },
       ],
-      retrieved: bastion ? [{ key: 'Instance ID', value: bastion.id }, { key: 'State', value: bastion.state }, { key: 'Public IP', value: bastion.publicIp || '—' }] : [],
+      retrieved: bastion ? [{ key: 'Instance ID', value: bastion.id }, { key: 'State', value: displayState(bastion.state) }, { key: 'Private IP', value: displayState(bastion.privateIp) }, { key: 'Public IP', value: displayPublicIp(bastion.publicIp) }] : [],
     },
     appA: {
       id: 'appA',
@@ -66,7 +94,7 @@ export function ArchitectureDiagram() {
         { key: 'Public IP', value: 'No' },
         { key: 'SG', value: 'ewb-sg-app-a (SSH from 10.10.1.10, ICMP from 10.20.1.10)' },
       ],
-      retrieved: appA ? [{ key: 'Instance ID', value: appA.id }, { key: 'State', value: appA.state }, { key: 'Public IP', value: appA.publicIp || 'none' }] : [],
+      retrieved: appA ? [{ key: 'Instance ID', value: appA.id }, { key: 'State', value: displayState(appA.state) }, { key: 'Private IP', value: displayState(appA.privateIp) }, { key: 'Public IP', value: displayPublicIp(appA.publicIp) }] : [],
     },
     appB: {
       id: 'appB',
@@ -77,7 +105,7 @@ export function ArchitectureDiagram() {
         { key: 'Public IP', value: 'No' },
         { key: 'SG', value: 'ewb-sg-app-b (SSH from 10.10.1.10, ICMP from 10.10.2.10)' },
       ],
-      retrieved: appB ? [{ key: 'Instance ID', value: appB.id }, { key: 'State', value: appB.state }, { key: 'Public IP', value: appB.publicIp || 'none' }] : [],
+      retrieved: appB ? [{ key: 'Instance ID', value: appB.id }, { key: 'State', value: displayState(appB.state) }, { key: 'Private IP', value: displayState(appB.privateIp) }, { key: 'Public IP', value: displayPublicIp(appB.publicIp) }] : [],
     },
     peering: {
       id: 'peering',
@@ -94,20 +122,20 @@ export function ArchitectureDiagram() {
       id: 'vpcA',
       label: 'VPC A (ewb-vpc-a)',
       configured: [{ key: 'CIDR', value: '10.10.0.0/16' }, { key: 'Has IGW', value: 'Yes' }],
-      retrieved: vpcAId ? [{ key: 'VPC ID', value: vpcAId }, { key: 'State', value: inventory?.vpcs.find((v) => v.name === 'ewb-vpc-a')?.state || '—' }] : [],
+      retrieved: vpcAId ? [{ key: 'VPC ID', value: vpcAId }, { key: 'CIDR', value: displayState(inventory?.vpcs.find((v) => v.name === 'ewb-vpc-a')?.cidr) }, { key: 'State', value: displayState(inventory?.vpcs.find((v) => v.name === 'ewb-vpc-a')?.state) }] : [],
     },
     vpcB: {
       id: 'vpcB',
       label: 'VPC B (ewb-vpc-b)',
       configured: [{ key: 'CIDR', value: '10.20.0.0/16' }, { key: 'Has IGW', value: 'No' }],
-      retrieved: vpcBId ? [{ key: 'VPC ID', value: vpcBId }, { key: 'State', value: inventory?.vpcs.find((v) => v.name === 'ewb-vpc-b')?.state || '—' }] : [],
+      retrieved: vpcBId ? [{ key: 'VPC ID', value: vpcBId }, { key: 'CIDR', value: displayState(inventory?.vpcs.find((v) => v.name === 'ewb-vpc-b')?.cidr) }, { key: 'State', value: displayState(inventory?.vpcs.find((v) => v.name === 'ewb-vpc-b')?.state) }] : [],
     },
   };
 
   const showPeering = view === 'phase2';
-  const peerColor = peeringActive ? '#22C55E' : '#94a3b8';
-  const peerDash = peeringActive ? 'none' : '5 4';
-  const peerStrokeWidth = peeringActive ? 2.5 : 2;
+  const peerColor = peeringPathActive ? '#22C55E' : '#94a3b8';
+  const peerDash = peeringPathActive ? 'none' : '5 4';
+  const peerStrokeWidth = peeringPathActive ? 2.5 : 2;
 
   return (
     <div className="space-y-4">
@@ -115,12 +143,14 @@ export function ArchitectureDiagram() {
         <div className="inline-flex rounded-lg bg-slate-100 p-1">
           <button
             onClick={() => setView('phase1')}
+            aria-pressed={view === 'phase1'}
             className={cn('rounded-md px-4 py-1.5 text-sm font-medium transition-colors', view === 'phase1' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600')}
           >
             Phase 1 – Base
           </button>
           <button
             onClick={() => setView('phase2')}
+            aria-pressed={view === 'phase2'}
             className={cn('rounded-md px-4 py-1.5 text-sm font-medium transition-colors', view === 'phase2' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600')}
           >
             Phase 2 – Peered
@@ -129,17 +159,18 @@ export function ArchitectureDiagram() {
         <p className="text-xs text-slate-500">Click any node for details. {inventory ? 'Retrieved data available.' : 'Showing configured values only.'}</p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-4">
-        <Card>
+      <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <Card className="min-w-0">
           <CardContent className="p-2 sm:p-4">
-            <svg viewBox="0 0 900 520" className="w-full h-auto" style={{ minWidth: 600 }}>
+            <div className="max-w-full overflow-x-auto" role="region" aria-label="Scrollable VPC network topology" tabIndex={0}>
+            <svg viewBox="0 0 900 520" className="topology-svg h-auto w-full" style={{ minWidth: 900 }}>
               {/* VPC A boundary */}
               <rect x="180" y="30" width="540" height="460" rx="12" fill="#14213D" fillOpacity="0.04" stroke="#14213D" strokeWidth="2" strokeDasharray="8 4" />
               <text x="200" y="55" fill="#14213D" fontSize="13" fontWeight="700">VPC A (ewb-vpc-a) 10.10.0.0/16</text>
 
               {/* VPC B boundary */}
               <rect x="740" y="180" width="150" height="240" rx="12" fill="#0B1220" fillOpacity="0.06" stroke="#0B1220" strokeWidth="2" strokeDasharray="8 4" />
-              <text x="755" y="205" fill="#0B1220" fontSize="13" fontWeight="700">VPC B</text>
+              <text x="755" y="205" fill="#0B1220" fontSize="13" fontWeight="700">VPC B (ewb-vpc-b)</text>
               <text x="755" y="220" fill="#0B1220" fontSize="11">10.20.0.0/16</text>
 
               {/* Subnet labels */}
@@ -154,22 +185,22 @@ export function ArchitectureDiagram() {
               <text x="763" y="270" fill="#38BDF8" fontSize="9">10.20.1.0/24</text>
 
               {/* Laptop */}
-              <g onClick={() => setSelected(nodes.laptop)} style={{ cursor: 'pointer' }}>
+              <g {...nodeInteraction(nodes.laptop)} style={{ cursor: 'pointer' }}>
                 <rect x="20" y="120" width="100" height="60" rx="8" fill="white" stroke="#14213D" strokeWidth="2" />
-                <text x="70" y="145" textAnchor="middle" fill="#14213D" fontSize="11" fontWeight="600">Student</text>
+                <text x="70" y="145" textAnchor="middle" fill="#14213D" fontSize="11" fontWeight="600">Admin</text>
                 <text x="70" y="160" textAnchor="middle" fill="#14213D" fontSize="11" fontWeight="600">Laptop</text>
                 <text x="70" y="173" textAnchor="middle" fill="#666" fontSize="8">SSH client</text>
               </g>
 
               {/* IGW */}
-              <g onClick={() => setSelected(nodes.igw)} style={{ cursor: 'pointer' }}>
+              <g {...nodeInteraction(nodes.igw)} style={{ cursor: 'pointer' }}>
                 <rect x="150" y="200" width="50" height="50" rx="6" fill="white" stroke="#FF9900" strokeWidth="2" />
                 <text x="175" y="222" textAnchor="middle" fill="#FF9900" fontSize="8" fontWeight="700">IGW</text>
                 <text x="175" y="235" textAnchor="middle" fill="#666" fontSize="7">ewb-igw-a</text>
               </g>
 
               {/* Bastion */}
-              <g onClick={() => setSelected(nodes.bastion)} style={{ cursor: 'pointer' }}>
+              <g {...nodeInteraction(nodes.bastion)} style={{ cursor: 'pointer' }}>
                 <rect x="260" y="130" width="120" height="60" rx="8" fill="white" stroke="#FF9900" strokeWidth="2" />
                 <text x="320" y="152" textAnchor="middle" fill="#0B1220" fontSize="11" fontWeight="700">Bastion</text>
                 <text x="320" y="167" textAnchor="middle" fill="#666" fontSize="9">10.10.1.10</text>
@@ -177,7 +208,7 @@ export function ArchitectureDiagram() {
               </g>
 
               {/* App-A */}
-              <g onClick={() => setSelected(nodes.appA)} style={{ cursor: 'pointer' }}>
+              <g {...nodeInteraction(nodes.appA)} style={{ cursor: 'pointer' }}>
                 <rect x="260" y="330" width="120" height="60" rx="8" fill="white" stroke="#38BDF8" strokeWidth="2" />
                 <text x="320" y="352" textAnchor="middle" fill="#0B1220" fontSize="11" fontWeight="700">App-A</text>
                 <text x="320" y="367" textAnchor="middle" fill="#666" fontSize="9">10.10.2.10</text>
@@ -185,7 +216,7 @@ export function ArchitectureDiagram() {
               </g>
 
               {/* App-B */}
-              <g onClick={() => setSelected(nodes.appB)} style={{ cursor: 'pointer' }}>
+              <g {...nodeInteraction(nodes.appB)} style={{ cursor: 'pointer' }}>
                 <rect x="770" y="270" width="100" height="60" rx="8" fill="white" stroke="#38BDF8" strokeWidth="2" />
                 <text x="820" y="292" textAnchor="middle" fill="#0B1220" fontSize="11" fontWeight="700">App-B</text>
                 <text x="820" y="307" textAnchor="middle" fill="#666" fontSize="9">10.20.1.10</text>
@@ -194,10 +225,10 @@ export function ArchitectureDiagram() {
 
               {/* Peering node */}
               {showPeering && (
-                <g onClick={() => setSelected(nodes.peering)} style={{ cursor: 'pointer' }}>
-                  <rect x="560" y="340" width="130" height="50" rx="8" fill={peeringActive ? '#22C55E15' : '#94a3b815'} stroke={peerColor} strokeWidth="2" />
+                <g {...nodeInteraction(nodes.peering)} style={{ cursor: 'pointer' }}>
+                  <rect x="560" y="340" width="130" height="50" rx="8" fill={peeringPathActive ? '#22C55E15' : '#94a3b815'} stroke={peerColor} strokeWidth="2" />
                   <text x="625" y="360" textAnchor="middle" fill={peerColor} fontSize="10" fontWeight="700">Peering</text>
-                  <text x="625" y="375" textAnchor="middle" fill={peerColor} fontSize="8">{peeringActive ? 'Active' : inventory ? inventory.peering?.statusCode || 'Not active' : 'Not established'}</text>
+                  <text x="625" y="375" textAnchor="middle" fill={peerColor} fontSize="8">{peeringPathLabel}</text>
                 </g>
               )}
 
@@ -228,38 +259,42 @@ export function ArchitectureDiagram() {
               <line x1="320" y1="190" x2="320" y2="330" stroke="#38BDF8" strokeWidth="2" strokeDasharray="5 3" markerEnd="url(#arrow-cyan)" />
               <text x="328" y="265" fill="#38BDF8" fontSize="8">SSH (ProxyJump)</text>
 
-              {/* Bastion → App-B (SSH ProxyJump, dashed) */}
-              {showPeering && (
-                <line x1="380" y1="165" x2="770" y2="290" stroke="#38BDF8" strokeWidth="2" strokeDasharray="5 3" markerEnd="url(#arrow-cyan)" />
-              )}
-
               {/* App-A ↔ App-B via peering */}
               {showPeering && (
                 <>
-                  <line x1="380" y1="360" x2="560" y2="365" stroke={peerColor} strokeWidth={peerStrokeWidth} strokeDasharray={peerDash} markerEnd={peeringActive ? 'url(#arrow-green)' : 'url(#arrow-slate)'} />
-                  <line x1="690" y1="365" x2="770" y2="300" stroke={peerColor} strokeWidth={peerStrokeWidth} strokeDasharray={peerDash} markerEnd={peeringActive ? 'url(#arrow-green)' : 'url(#arrow-slate)'} />
-                  <text x="430" y="355" fill={peerColor} fontSize="8" fontWeight="600">ICMP/SSH via peering</text>
+                  <line x1="380" y1="360" x2="560" y2="365" stroke={peerColor} strokeWidth={peerStrokeWidth} strokeDasharray={peerDash} markerEnd={peeringPathActive ? 'url(#arrow-green)' : 'url(#arrow-slate)'} />
+                  <line x1="690" y1="365" x2="770" y2="300" stroke={peerColor} strokeWidth={peerStrokeWidth} strokeDasharray={peerDash} markerEnd={peeringPathActive ? 'url(#arrow-green)' : 'url(#arrow-slate)'} />
+                  <text x="430" y="355" fill={peerColor} fontSize="8" fontWeight="600">{peeringPathActive ? 'ICMP/SSH · route verified' : 'ICMP/SSH · route not verified'}</text>
                 </>
               )}
 
               {/* Route table labels */}
-              <text x="500" y="125" fill="#666" fontSize="8">RT: ewb-rt-a-public</text>
-              <text x="500" y="135" fill="#999" fontSize="7">0.0.0.0/0 → IGW, 10.20.0.0/16 → peer</text>
-              <text x="480" y="445" fill="#666" fontSize="8">RT: ewb-rt-a-private</text>
-              <text x="480" y="455" fill="#999" fontSize="7">10.20.0.0/16 → peer (no default)</text>
-              <text x="755" y="375" fill="#666" fontSize="8">RT: ewb-rt-b-private</text>
-              <text x="755" y="385" fill="#999" fontSize="7">10.10.0.0/16 → peer</text>
+              <text x="500" y="125" fill="#475569" fontSize="8">RT: ewb-rt-a-public {routeTable('ewb-rt-a-public')?.id || ''}</text>
+              {routeLines('ewb-rt-a-public').slice(0, 3).map((line, index) => (
+                <text key={`public-${line}`} x="500" y={138 + index * 12} fill="#64748b" fontSize="7">{line}</text>
+              ))}
+              <text x="480" y="445" fill="#475569" fontSize="8">RT: ewb-rt-a-private {routeTable('ewb-rt-a-private')?.id || ''}</text>
+              {routeLines('ewb-rt-a-private').slice(0, 3).map((line, index) => (
+                <text key={`private-a-${line}`} x="480" y={458 + index * 12} fill="#64748b" fontSize="7">{line}</text>
+              ))}
+              <text x="755" y="375" fill="#475569" fontSize="8">RT: ewb-rt-b-private {routeTable('ewb-rt-b-private')?.id || ''}</text>
+              {routeLines('ewb-rt-b-private').slice(0, 3).map((line, index) => (
+                <text key={`private-b-${line}`} x="755" y={388 + index * 12} fill="#64748b" fontSize="7">{line}</text>
+              ))}
 
               {/* Info badges */}
               <text x="20" y="250" fill="#FF9900" fontSize="9" fontWeight="600">Only the bastion is</text>
               <text x="20" y="262" fill="#FF9900" fontSize="9" fontWeight="600">publicly reachable</text>
+              <text x="245" y="480" fill="#38BDF8" fontSize="9" fontWeight="700">SSH jump path: Admin → ewb-bastion → ewb-app-a → ewb-app-b</text>
 
               <text x="745" y="445" fill="#94a3b8" fontSize="9" fontWeight="600">No IGW in VPC B</text>
+              <text x="745" y="458" fill="#94a3b8" fontSize="8">No NAT Gateway</text>
 
               {showPeering && (
                 <text x="560" y="475" fill="#94a3b8" fontSize="9" fontWeight="600">Peering ≠ VPC B internet access</text>
               )}
             </svg>
+            </div>
           </CardContent>
         </Card>
 

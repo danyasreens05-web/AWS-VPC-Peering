@@ -1,10 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useApp } from '@/hooks/useApp';
-import { PLAN } from '@/config/plan';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { CodeBlock } from '@/components/ui/CodeBlock';
-import { Button } from '@/components/ui/Button';
 import { Wrench, Search, ChevronDown, ChevronRight, Terminal, AlertTriangle, Network, Shield, Link2 } from 'lucide-react';
 import { validateInventory } from '@/utils/validate';
 
@@ -82,12 +80,27 @@ const CATEGORY_META: Record<Issue['category'], { icon: typeof Network; color: st
 };
 
 export function TroubleshootingPage() {
-  const { inventory } = useApp();
+  const { inventory, settings } = useApp();
   const [expanded, setExpanded] = useState<string | null>(ISSUES[0].id);
   const [query, setQuery] = useState('');
+  const [checkedDiagnostics, setCheckedDiagnostics] = useState<Record<string, boolean>>(() => {
+    try { return JSON.parse(localStorage.getItem('ewb-diagnostic-progress') || '{}') as Record<string, boolean>; } catch { return {}; }
+  });
 
-  const checks = validateInventory(inventory);
+  useEffect(() => {
+    try { localStorage.setItem('ewb-diagnostic-progress', JSON.stringify(checkedDiagnostics)); } catch { /* browser storage may be unavailable */ }
+  }, [checkedDiagnostics]);
+
+  const checks = validateInventory(inventory, settings.adminCidr);
   const failedChecks = checks.filter((c) => c.result === 'fail');
+  const resultFor = (id: string) => checks.find((check) => check.id === id)?.result || 'unknown';
+  const securityCheckResults = checks.filter((check) => ['bastion-ssh-admin-cidr', 'app-a-ssh-source', 'app-b-ingress-sources'].includes(check.id));
+  const diagnostics = [
+    { id: 'cidr', label: 'Overlapping VPC CIDRs', result: resultFor('cidrs-no-overlap'), detail: checks.find((check) => check.id === 'cidrs-no-overlap')?.explanation || 'Import state to compare VPC CIDRs.' },
+    { id: 'peering', label: 'Peering pending acceptance', result: inventory?.peering ? inventory.peering.statusCode === 'pending-acceptance' ? 'fail' : 'pass' : 'unknown', detail: inventory?.peering ? `Current status: ${inventory.peering.statusCode}.` : 'No peering status imported.' },
+    { id: 'return-route', label: 'Missing return route in b-private', result: resultFor('private-peer-routes'), detail: checks.find((check) => check.id === 'private-peer-routes')?.explanation || 'Import peering state and route tables to check the return path.' },
+    { id: 'sg-nacl', label: 'Security Group / NACL blocking ICMP or TCP', result: securityCheckResults.some((check) => check.result === 'fail') ? 'fail' : securityCheckResults.length && securityCheckResults.every((check) => check.result === 'pass') ? 'unknown' : 'unknown', detail: securityCheckResults.some((check) => check.result === 'fail') ? securityCheckResults.filter((check) => check.result === 'fail').map((check) => check.name).join(', ') + ' failed. Network ACLs are not included in the current inventory format and require manual review.' : 'No imported SG rule failure detected. Network ACLs are not included in the current inventory format and require manual review.' },
+  ] as const;
 
   const filtered = ISSUES.filter((i) =>
     !query ||
@@ -136,10 +149,38 @@ export function TroubleshootingPage() {
       )}
 
       <Card>
+        <CardHeader>
+          <CardTitle>State-Aware Diagnostic Decision Tree</CardTitle>
+          <CardDescription>Detected issues update automatically from imported inventory. Mark each diagnostic step as reviewed.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          {diagnostics.map((diagnostic) => (
+            <label key={diagnostic.id} className="flex items-start gap-3 rounded-md border border-slate-200 p-3">
+              <input
+                type="checkbox"
+                checked={Boolean(checkedDiagnostics[diagnostic.id])}
+                onChange={(event) => setCheckedDiagnostics((previous) => ({ ...previous, [diagnostic.id]: event.target.checked }))}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#FF9900]"
+              />
+              <span className="flex-1">
+                <span className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-800">
+                  {diagnostic.label}
+                  <Badge variant={diagnostic.result === 'fail' ? 'danger' : diagnostic.result === 'pass' ? 'success' : 'outline'}>{diagnostic.result.toUpperCase()}</Badge>
+                </span>
+                <span className="mt-1 block text-[11px] text-slate-500">{diagnostic.detail}</span>
+              </span>
+            </label>
+          ))}
+        </CardContent>
+      </Card>
+
+      <Card>
         <CardContent className="p-4">
+          <label htmlFor="issue-search" className="mb-2 block text-sm font-medium text-slate-800">Search troubleshooting issues</label>
           <div className="flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2">
             <Search className="h-4 w-4 text-slate-400" />
             <input
+              id="issue-search"
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}

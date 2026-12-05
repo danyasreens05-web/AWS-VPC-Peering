@@ -1,18 +1,47 @@
+import { useEffect, useState, type FormEvent } from 'react';
 import { useApp } from '@/hooks/useApp';
 import { PLAN } from '@/config/plan';
+import type { DashboardSettings } from '@/types/inventory';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogTrigger } from '@/components/ui/Dialog';
 import { toast } from 'sonner';
 import { Settings, Trash2, Database, Activity, FlaskConical, FileText, RotateCcw, Info } from 'lucide-react';
+import { Input, Label } from '@/components/ui/Input';
+import { validateDashboardSettings } from '@/utils/settingsValidation';
 
 export function SettingsPage() {
-  const { inventory, activities, tests, completedSteps, docForm, cleanupEvidence, resetAll, clearActivities, clearTests, clearInventory } = useApp();
+  const { inventory, activities, tests, completedSteps, docForm, cleanupEvidence, resetAll, clearActivities, clearTests, clearInventory, settings, updateSettings, setDemoMode } = useApp();
+  const [draft, setDraft] = useState<DashboardSettings>(settings);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => setDraft(settings), [settings]);
 
   const handleReset = () => {
     resetAll();
     toast.success('All data has been reset');
+  };
+
+  const handleSaveSettings = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const validationError = validateDashboardSettings(draft);
+    if (validationError) {
+      setFormError(validationError);
+      toast.error(validationError);
+      return;
+    }
+
+    setFormError(null);
+    updateSettings({
+      ...draft,
+      region: draft.region.trim(),
+      profile: draft.profile.trim(),
+      terraformPath: draft.terraformPath.trim(),
+      adminCidr: draft.adminCidr.trim(),
+    });
+    if (draft.mode !== settings.mode) setDemoMode(draft.mode === 'demo');
+    toast.success('Settings saved in this browser');
   };
 
   const stats = [
@@ -37,9 +66,39 @@ export function SettingsPage() {
             <Info className="h-5 w-5 text-cyan-600 shrink-0 mt-0.5" />
             <div className="text-xs text-cyan-900">
               <p className="font-semibold">Local-only storage</p>
-              <p className="mt-0.5">All data (inventory, test results, form fields, activity log) is saved in your browser's localStorage. Clearing your browser data will remove it. Export anything you need before resetting.</p>
+              <p className="mt-0.5">Dashboard data is stored locally in browser storage; screenshots use IndexedDB and other dashboard data uses localStorage. Clearing browser data removes it. Export anything you need before resetting.</p>
             </div>
           </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Cloud & Terraform Settings</CardTitle>
+          <CardDescription>Settings are stored locally in this browser. Live mode imports state data; this browser does not execute AWS commands.</CardDescription>
+        </CardHeader>
+        <CardContent>
+        <form className="space-y-4" onSubmit={handleSaveSettings}>
+          <label className="flex items-start gap-3 rounded-md border border-slate-200 p-3 cursor-pointer">
+            <input type="checkbox" checked={draft.mode === 'demo'} onChange={(event) => setDraft((current) => ({ ...current, mode: event.target.checked ? 'demo' : 'live' }))} className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#FF9900] focus:ring-[#FF9900]" />
+            <span>
+              <span className="block text-sm font-medium text-slate-800">Demo Live State</span>
+              <span className="mt-0.5 block text-xs text-slate-500">Use an offline sample topology, clearly marked as demo data. Turn off to import live Terraform/AWS state.</span>
+            </span>
+          </label>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div><Label htmlFor="aws-region">AWS Region</Label><Input id="aws-region" value={draft.region} onChange={(event) => setDraft((current) => ({ ...current, region: event.target.value }))} placeholder="ap-south-1" aria-invalid={Boolean(formError?.includes('region'))} className="mt-1" /></div>
+            <div><Label htmlFor="aws-profile">AWS CLI Profile</Label><Input id="aws-profile" value={draft.profile} onChange={(event) => setDraft((current) => ({ ...current, profile: event.target.value }))} placeholder="default" className="mt-1" /></div>
+            <div><Label htmlFor="tf-path">Terraform Working Directory</Label><Input id="tf-path" value={draft.terraformPath} onChange={(event) => setDraft((current) => ({ ...current, terraformPath: event.target.value }))} placeholder="infrastructure/terraform" className="mt-1 font-mono" /></div>
+            <div><Label htmlFor="admin-cidr">Admin SSH CIDR</Label><Input id="admin-cidr" value={draft.adminCidr} onChange={(event) => setDraft((current) => ({ ...current, adminCidr: event.target.value }))} placeholder="203.0.113.10/32" aria-invalid={Boolean(formError?.includes('CIDR'))} className="mt-1 font-mono" /></div>
+          </div>
+          {formError && <p className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">{formError}</p>}
+          <div className="flex items-center justify-between gap-3">
+            <Badge variant={draft.mode === 'demo' ? 'warning' : 'info'}>{draft.mode === 'demo' ? 'Simulated Demo Mode' : 'Live AWS/State Mode'}</Badge>
+            <Button type="submit" variant="primary" size="sm">Save settings</Button>
+          </div>
+          <p className="text-[11px] text-slate-500">For live sync, run AWS CLI or SDK locally and import its JSON response. Never paste credentials or private keys here.</p>
+        </form>
         </CardContent>
       </Card>
 
@@ -160,7 +219,7 @@ export function SettingsPage() {
           <p><span className="font-medium text-slate-700">Project:</span> {PLAN.project.name}</p>
           <p><span className="font-medium text-slate-700">Tag:</span> {PLAN.project.tagKey}={PLAN.project.tagValue}</p>
           <p><span className="font-medium text-slate-700">Region:</span> {PLAN.region} ({PLAN.regionName})</p>
-          <p><span className="font-medium text-slate-700">Data storage:</span> Browser localStorage (no backend)</p>
+          <p><span className="font-medium text-slate-700">Data storage:</span> Browser localStorage and IndexedDB (no backend)</p>
         </CardContent>
       </Card>
     </div>

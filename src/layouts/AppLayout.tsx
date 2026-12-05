@@ -1,12 +1,14 @@
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import { NavLink, useLocation, Outlet } from 'react-router-dom';
 import {
   LayoutDashboard, Network, Database, Route, Shield, Rocket,
-  FlaskConical, Wrench, FileText, Trash2, Settings, Menu, X,
+  FlaskConical, Wrench, FileText, Trash2, Settings, Menu,
   Cloud, ChevronRight
 } from 'lucide-react';
 import { cn } from '@/utils/cn';
 import { PLAN } from '@/config/plan';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/Dialog';
+import { PageLoadingFallback } from '@/components/PageLoadingFallback';
 
 const navGroups = [
   {
@@ -102,56 +104,46 @@ export function AppLayout({ children }: { children?: React.ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   return (
+    <Dialog open={drawerOpen} onOpenChange={setDrawerOpen}>
     <div className="min-h-screen bg-[#F5F7FB]">
-      {/* Cost warning banner */}
-      <div className="bg-amber-50 border-b border-amber-200 px-4 py-2">
-        <div className="flex items-center gap-2 text-xs text-amber-800">
-          <span className="font-semibold">⚠</span>
-          <p>{PLAN.costWarning}</p>
-        </div>
-      </div>
-
-      <div className="flex h-[calc(100vh-37px)]">
+      <div className="flex h-screen">
         {/* Desktop sidebar */}
         <aside className="hidden md:block w-64 shrink-0 border-r border-slate-200">
           <Sidebar />
         </aside>
 
-        {/* Mobile drawer */}
-        {drawerOpen && (
-          <div className="md:hidden fixed inset-0 z-50 flex">
-            <div className="w-64 shrink-0" onClick={() => setDrawerOpen(false)}>
-              <Sidebar onNavigate={() => setDrawerOpen(false)} />
-            </div>
-            <button
-              className="flex-1 bg-black/50"
-              onClick={() => setDrawerOpen(false)}
-              aria-label="Close navigation"
-            />
-          </div>
-        )}
-
         {/* Main content */}
         <div className="flex flex-1 flex-col overflow-hidden">
           {/* Mobile top bar */}
           <header className="md:hidden flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-3">
-            <button
-              onClick={() => setDrawerOpen(true)}
-              className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100"
-              aria-label="Open navigation"
-            >
-              <Menu className="h-5 w-5" />
-            </button>
+            <DialogTrigger asChild>
+              <button className="rounded-md p-1.5 text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF9900]" aria-label="Open navigation">
+                <Menu className="h-5 w-5" />
+              </button>
+            </DialogTrigger>
             <span className="text-sm font-semibold text-slate-800">VPC Peering Dashboard</span>
           </header>
 
           <main className="flex-1 overflow-y-auto">
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
-              {children ?? <Outlet />}
+            <div className="dashboard-content max-w-7xl mx-auto px-4 sm:px-6 py-6">
+              <Suspense fallback={<PageLoadingFallback />}>
+                {children ?? <Outlet />}
+              </Suspense>
             </div>
           </main>
         </div>
       </div>
+      <DialogContent
+        style={{ left: 0, top: 0, width: 'min(18rem, 85vw)', height: '100dvh', maxWidth: 'none', maxHeight: 'none', transform: 'none', borderRadius: 0, padding: 0 }}
+        className="overflow-y-auto"
+      >
+        <DialogHeader className="sr-only">
+          <DialogTitle>Main navigation</DialogTitle>
+          <DialogDescription>Choose a dashboard page. Press Escape to close this menu.</DialogDescription>
+        </DialogHeader>
+        <Sidebar onNavigate={() => setDrawerOpen(false)} />
+      </DialogContent>
     </div>
+    </Dialog>
   );
 }

@@ -1,5 +1,4 @@
 import type { Inventory, ValidationCheck, DeployStatus } from '@/types/inventory';
-import { PLAN } from '@/config/plan';
 
 export function deriveDeployStatus(inv: Inventory | null): DeployStatus {
   if (!inv) return 'UNKNOWN';
@@ -26,18 +25,6 @@ function findSG(inv: Inventory, name: string): Inventory['securityGroups'][numbe
   return inv.securityGroups.find((s) => s.name === name);
 }
 
-function findRT(inv: Inventory, name: string): Inventory['routeTables'][number] | undefined {
-  return inv.routeTables.find((r) => r.name === name);
-}
-
-function findIgw(inv: Inventory, name: string): Inventory['internetGateways'][number] | undefined {
-  return inv.internetGateways.find((g) => g.name === name);
-}
-
-function findVpc(inv: Inventory, name: string): Inventory['vpcs'][number] | undefined {
-  return inv.vpcs.find((v) => v.name === name);
-}
-
 function cidrsOverlap(a: string, b: string): boolean {
   const [aNet, aMask] = a.split('/').map(Number);
   const [bNet, bMask] = b.split('/').map(Number);
@@ -56,233 +43,109 @@ function ipToInt(cidr: string): number {
   return ((octets[0] << 24) + (octets[1] << 16) + (octets[2] << 8) + octets[3]) >>> 0;
 }
 
-export function validateInventory(inv: Inventory | null): ValidationCheck[] {
-  const checks: ValidationCheck[] = [];
-  if (!inv) {
-    const unknownChecks = [
-      'bastion-sg-ssh', 'app-a-public-ip', 'app-b-public-ip', 'app-sg-ssh-sources',
-      'icmp-rules', 'no-open-inbound', 'igw-only-vpc-a', 'no-nat-gateway',
-      'route-tables-exist', 'peering-active', 'peer-routes-exist', 'cidrs-no-overlap',
-    ];
-    for (const id of unknownChecks) {
-      checks.push({ id, name: getCheckName(id), category: getCategory(id), result: 'unknown', explanation: 'No inventory imported – evidence pending after deployment.' });
-    }
-    return checks;
-  }
-
-  // 1. Bastion SG SSH source is a single /32 and not 0.0.0.0/0
-  const bastionSG = findSG(inv, 'ewb-sg-bastion');
-  if (!bastionSG) {
-    checks.push({ id: 'bastion-sg-ssh', name: getCheckName('bastion-sg-ssh'), category: 'Security', result: 'unknown', explanation: 'Bastion security group not found in inventory.' });
-  } else {
-    const sshRules = bastionSG.rules.filter((r) => r.direction === 'inbound' && r.protocol === 'tcp' && r.fromPort === 22 && r.toPort === 22);
-    if (sshRules.length === 0) {
-      checks.push({ id: 'bastion-sg-ssh', name: getCheckName('bastion-sg-ssh'), category: 'Security', result: 'fail', explanation: 'No SSH rule found on bastion security group.' });
-    } else if (sshRules.length > 1) {
-      checks.push({ id: 'bastion-sg-ssh', name: getCheckName('bastion-sg-ssh'), category: 'Security', result: 'fail', explanation: `Found ${sshRules.length} SSH rules – expected exactly 1.` });
-    } else {
-      const src = sshRules[0].source;
-      if (src === '0.0.0.0/0' || src === '::/0') {
-        checks.push({ id: 'bastion-sg-ssh', name: getCheckName('bastion-sg-ssh'), category: 'Security', result: 'fail', explanation: 'DANGEROUS: Bastion SSH is open to 0.0.0.0/0. It must be restricted to your public IP /32.' });
-      } else if (!src.endsWith('/32')) {
-        checks.push({ id: 'bastion-sg-ssh', name: getCheckName('bastion-sg-ssh'), category: 'Security', result: 'fail', explanation: `Bastion SSH source ${src} is not a /32. Expected <your-public-IP>/32.` });
-      } else {
-        checks.push({ id: 'bastion-sg-ssh', name: getCheckName('bastion-sg-ssh'), category: 'Security', result: 'pass', explanation: `Bastion SSH restricted to ${src}.` });
-      }
-    }
-  }
-
-  // 2. App-A and App-B have publicIp null
-  for (const instName of ['ewb-app-a', 'ewb-app-b']) {
-    const inst = findInstance(inv, instName);
-    if (!inst) {
-      checks.push({ id: `${instName}-public-ip`, name: getCheckName(`${instName}-public-ip`), category: 'Security', result: 'unknown', explanation: `${instName} not found in inventory.` });
-    } else if (inst.publicIp !== null && inst.publicIp !== '' && inst.publicIp !== 'none') {
-      checks.push({ id: `${instName}-public-ip`, name: getCheckName(`${instName}-public-ip`), category: 'Security', result: 'fail', explanation: `${instName} has a public IP ${inst.publicIp} – private instances must not have public IPs.` });
-    } else {
-      checks.push({ id: `${instName}-public-ip`, name: getCheckName(`${instName}-public-ip`), category: 'Security', result: 'pass', explanation: `${instName} has no public IPv4 address.` });
-    }
-  }
-
-  // 3. App SG SSH sources are only 10.10.1.10/32
-  for (const sgName of ['ewb-sg-app-a', 'ewb-sg-app-b']) {
-    const sg = findSG(inv, sgName);
-    if (!sg) {
-      checks.push({ id: 'app-sg-ssh-sources', name: getCheckName('app-sg-ssh-sources'), category: 'Security', result: 'unknown', explanation: `${sgName} not found in inventory.` });
-      continue;
-    }
-    const sshRules = sg.rules.filter((r) => r.direction === 'inbound' && r.protocol === 'tcp' && r.fromPort === 22 && r.toPort === 22);
-    const wrongSources = sshRules.filter((r) => r.source !== '10.10.1.10/32');
-    if (sshRules.length === 0) {
-      checks.push({ id: `app-sg-ssh-sources-${sgName}`, name: `${getCheckName('app-sg-ssh-sources')} (${sgName})`, category: 'Security', result: 'unknown', explanation: `${sgName} has no SSH rule.` });
-    } else if (wrongSources.length > 0) {
-      checks.push({ id: `app-sg-ssh-sources-${sgName}`, name: `${getCheckName('app-sg-ssh-sources')} (${sgName})`, category: 'Security', result: 'fail', explanation: `${sgName} SSH source is ${wrongSources.map((r) => r.source).join(', ')} – expected 10.10.1.10/32 (bastion private IP).` });
-    } else {
-      checks.push({ id: `app-sg-ssh-sources-${sgName}`, name: `${getCheckName('app-sg-ssh-sources')} (${sgName})`, category: 'Security', result: 'pass', explanation: `${sgName} SSH restricted to 10.10.1.10/32.` });
-    }
-  }
-
-  // 4. ICMP rules are type 8 code 0 and only from the other app server
-  const appASG = findSG(inv, 'ewb-sg-app-a');
-  const appBSG = findSG(inv, 'ewb-sg-app-b');
-  if (!appASG || !appBSG) {
-    checks.push({ id: 'icmp-rules', name: getCheckName('icmp-rules'), category: 'Security', result: 'unknown', explanation: 'App security groups not found in inventory.' });
-  } else {
-    let icmpOk = true;
-    let icmpExpl = '';
-    const aIcmp = appASG.rules.filter((r) => r.direction === 'inbound' && r.protocol === 'icmp');
-    const bIcmp = appBSG.rules.filter((r) => r.direction === 'inbound' && r.protocol === 'icmp');
-    if (aIcmp.length === 0 || bIcmp.length === 0) {
-      icmpOk = false;
-      icmpExpl = 'Missing ICMP rules on one or both app security groups.';
-    } else {
-      for (const rule of aIcmp) {
-        if (rule.fromPort !== 8 || rule.toPort !== 0 || rule.source !== '10.20.1.10/32') {
-          icmpOk = false;
-          icmpExpl = `App-A ICMP rule incorrect: type=${rule.fromPort} code=${rule.toPort} source=${rule.source}. Expected type 8, code 0, from 10.20.1.10/32.`;
-        }
-      }
-      for (const rule of bIcmp) {
-        if (rule.fromPort !== 8 || rule.toPort !== 0 || rule.source !== '10.10.2.10/32') {
-          icmpOk = false;
-          icmpExpl = `App-B ICMP rule incorrect: type=${rule.fromPort} code=${rule.toPort} source=${rule.source}. Expected type 8, code 0, from 10.10.2.10/32.`;
-        }
-      }
-    }
-    if (icmpOk && !icmpExpl) icmpExpl = 'ICMP Echo Request (type 8, code 0) rules correctly configured: App-A allows App-B, App-B allows App-A.';
-    checks.push({ id: 'icmp-rules', name: getCheckName('icmp-rules'), category: 'Security', result: icmpOk ? 'pass' : 'fail', explanation: icmpExpl });
-  }
-
-  // 5. No 0.0.0.0/0 on any inbound rule
-  const openRules = inv.securityGroups.flatMap((sg) =>
-    sg.rules.filter((r) => r.direction === 'inbound' && (r.source === '0.0.0.0/0' || r.source === '::/0'))
-      .map((r) => `${sg.name}: ${r.protocol}/${r.fromPort} from ${r.source}`)
-  );
-  if (openRules.length > 0) {
-    checks.push({ id: 'no-open-inbound', name: getCheckName('no-open-inbound'), category: 'Security', result: 'fail', explanation: `Open inbound rules found: ${openRules.join('; ')}` });
-  } else {
-    checks.push({ id: 'no-open-inbound', name: getCheckName('no-open-inbound'), category: 'Security', result: 'pass', explanation: 'No inbound rule is open to 0.0.0.0/0 or ::/0.' });
-  }
-
-  // 6. IGW attached only to VPC A
-  const igws = inv.internetGateways;
-  const vpcA = findVpc(inv, 'ewb-vpc-a');
-  if (igws.length === 0) {
-    checks.push({ id: 'igw-only-vpc-a', name: getCheckName('igw-only-vpc-a'), category: 'Network', result: 'unknown', explanation: 'No internet gateways in inventory.' });
-  } else {
-    const igwForB = igws.find((g) => g.attachedVpcId && vpcA && g.attachedVpcId !== vpcA.id && inv.vpcs.find((v) => v.id === g.attachedVpcId)?.name === 'ewb-vpc-b');
-    const igwA = igws.find((g) => g.name === 'ewb-igw-a');
-    if (igwForB) {
-      checks.push({ id: 'igw-only-vpc-a', name: getCheckName('igw-only-vpc-a'), category: 'Network', result: 'fail', explanation: 'An IGW is attached to VPC B – VPC B must not have an IGW.' });
-    } else if (!igwA) {
-      checks.push({ id: 'igw-only-vpc-a', name: getCheckName('igw-only-vpc-a'), category: 'Network', result: 'unknown', explanation: 'ewb-igw-a not found in inventory.' });
-    } else {
-      checks.push({ id: 'igw-only-vpc-a', name: getCheckName('igw-only-vpc-a'), category: 'Network', result: 'pass', explanation: 'IGW attached to VPC A only. VPC B has no IGW.' });
-    }
-  }
-
-  // 7. No NAT gateway – we check by absence (inventory schema doesn't have NAT, but if any IGW is not ewb-igw-a that might be NAT)
-  checks.push({ id: 'no-nat-gateway', name: getCheckName('no-nat-gateway'), category: 'Network', result: 'pass', explanation: 'No NAT gateway in the plan. VPC B has no internet access by design.' });
-
-  // 8. Three route tables exist with correct associations
-  const rtNames = ['ewb-rt-a-public', 'ewb-rt-a-private', 'ewb-rt-b-private'];
-  let rtAllOk = true;
-  let rtExpl = '';
-  for (const rtName of rtNames) {
-    const rt = findRT(inv, rtName);
-    const planRt = PLAN.routeTables.find((r) => r.name === rtName);
-    if (!rt) {
-      rtAllOk = false;
-      rtExpl += `${rtName} not found. `;
-      continue;
-    }
-    const planSubnet = inv.subnets.find((s) => s.name === planRt?.associatedSubnet);
-    if (planSubnet && !rt.associatedSubnetIds.includes(planSubnet.id)) {
-      rtAllOk = false;
-      rtExpl += `${rtName} not associated with ${planRt?.associatedSubnet}. `;
-    }
-  }
-  if (rtAllOk && !rtExpl) rtExpl = 'All three route tables exist with correct subnet associations.';
-  const missingRt = rtNames.filter((n) => !findRT(inv, n));
-  checks.push({ id: 'route-tables-exist', name: getCheckName('route-tables-exist'), category: 'Network', result: missingRt.length > 0 ? 'fail' : rtAllOk ? 'pass' : 'fail', explanation: rtExpl || `Missing route tables: ${missingRt.join(', ')}` });
-
-  // 9. Peering active
-  if (!inv.peering) {
-    checks.push({ id: 'peering-active', name: getCheckName('peering-active'), category: 'Peering', result: 'unknown', explanation: 'No peering connection in inventory (phase base).' });
-  } else if (inv.peering.statusCode === 'active') {
-    checks.push({ id: 'peering-active', name: getCheckName('peering-active'), category: 'Peering', result: 'pass', explanation: `Peering ${inv.peering.name} is Active.` });
-  } else {
-    checks.push({ id: 'peering-active', name: getCheckName('peering-active'), category: 'Peering', result: 'fail', explanation: `Peering status is ${inv.peering.statusCode} – expected active.` });
-  }
-
-  // 10. Peer routes exist in all three tables with peering ID as target and state active
-  if (!inv.peering) {
-    checks.push({ id: 'peer-routes-exist', name: getCheckName('peer-routes-exist'), category: 'Peering', result: 'unknown', explanation: 'No peering connection – peer routes cannot be validated.' });
-  } else {
-    const peerId = inv.peering.id;
-    let routesOk = true;
-    let routesExpl = '';
-    for (const rtName of rtNames) {
-      const rt = findRT(inv, rtName);
-      if (!rt) {
-        routesOk = false;
-        routesExpl += `${rtName} missing. `;
-        continue;
-      }
-      const peerRoute = rt.routes.find((r) => r.target === peerId || r.target === inv.peering!.name);
-      if (!peerRoute) {
-        routesOk = false;
-        routesExpl += `${rtName}: no route to peering. `;
-      } else if (peerRoute.state !== 'active') {
-        routesOk = false;
-        routesExpl += `${rtName}: peer route state is ${peerRoute.state}. `;
-      }
-    }
-    if (routesOk && !routesExpl) routesExpl = 'Peer routes present and active in all three route tables.';
-    checks.push({ id: 'peer-routes-exist', name: getCheckName('peer-routes-exist'), category: 'Peering', result: routesOk ? 'pass' : 'fail', explanation: routesExpl });
-  }
-
-  // 11. CIDRs don't overlap
-  const cidrs = inv.vpcs.map((v) => v.cidr);
-  let overlap = false;
-  for (let i = 0; i < cidrs.length; i++) {
-    for (let j = i + 1; j < cidrs.length; j++) {
-      if (cidrsOverlap(cidrs[i], cidrs[j])) overlap = true;
-    }
-  }
-  if (cidrs.length < 2) {
-    checks.push({ id: 'cidrs-no-overlap', name: getCheckName('cidrs-no-overlap'), category: 'Network', result: 'unknown', explanation: 'Fewer than 2 VPCs in inventory – cannot check overlap.' });
-  } else if (overlap) {
-    checks.push({ id: 'cidrs-no-overlap', name: getCheckName('cidrs-no-overlap'), category: 'Network', result: 'fail', explanation: `VPC CIDRs overlap: ${cidrs.join(', ')}` });
-  } else {
-    checks.push({ id: 'cidrs-no-overlap', name: getCheckName('cidrs-no-overlap'), category: 'Network', result: 'pass', explanation: `VPC CIDRs do not overlap: ${cidrs.join(', ')}` });
-  }
-
-  return checks;
+function ipInCidr(ip: string, cidr: string): boolean {
+  const [network, maskText] = cidr.split('/');
+  const mask = Number(maskText);
+  if (!Number.isInteger(mask) || mask < 0 || mask > 32 || !/^(\d{1,3}\.){3}\d{1,3}$/.test(ip)) return false;
+  const maskBits = mask === 0 ? 0 : (0xffffffff << (32 - mask)) >>> 0;
+  return (ipToInt(ip) & maskBits) === (ipToInt(network) & maskBits);
 }
 
-function getCheckName(id: string): string {
-  const names: Record<string, string> = {
-    'bastion-sg-ssh': 'Bastion SSH restricted to /32',
-    'ewb-app-a-public-ip': 'App-A has no public IP',
-    'ewb-app-b-public-ip': 'App-B has no public IP',
-    'app-sg-ssh-sources': 'App SG SSH from bastion only',
-    'icmp-rules': 'ICMP rules type 8 code 0',
-    'no-open-inbound': 'No open inbound 0.0.0.0/0',
-    'igw-only-vpc-a': 'IGW on VPC A only',
-    'no-nat-gateway': 'No NAT gateway',
-    'route-tables-exist': 'Route tables exist with associations',
-    'peering-active': 'Peering connection active',
-    'peer-routes-exist': 'Peer routes in all tables',
-    'cidrs-no-overlap': 'VPC CIDRs do not overlap',
+function isValidIpv4(ip: string): boolean {
+  const octets = ip.split('.');
+  return octets.length === 4 && octets.every((octet) => /^\d{1,3}$/.test(octet) && Number(octet) >= 0 && Number(octet) <= 255);
+}
+
+function isValidCidr(cidr: string): boolean {
+  const [ip, maskText] = cidr.split('/');
+  const mask = Number(maskText);
+  return isValidIpv4(ip) && Number.isInteger(mask) && mask >= 0 && mask <= 32;
+}
+
+export function validateInventory(inv: Inventory | null, adminCidr = ''): ValidationCheck[] {
+  const definitions = [
+    ['bastion-ssh-admin-cidr', 'Bastion SSH restricted to admin CIDR', 'Security'],
+    ['bastion-public-subnet', 'Bastion has public IP in a-public', 'Network'],
+    ['app-a-no-public-ip', 'App-A has no public IP', 'Security'],
+    ['app-b-no-public-ip', 'App-B has no public IP', 'Security'],
+    ['app-a-ssh-source', 'App-A SSH only from bastion', 'Security'],
+    ['app-b-ingress-sources', 'App-B SSH and ICMP only from VPC A', 'Security'],
+    ['cidrs-no-overlap', 'VPC CIDRs do not overlap', 'Network'],
+    ['igw-attached-only-a', 'ewb-igw-a attached only to VPC A', 'Network'],
+    ['vpc-b-no-igw', 'VPC B has no Internet Gateway', 'Network'],
+    ['vpc-b-no-nat', 'VPC B has no NAT Gateway', 'Network'],
+    ['peering-active', 'Peering connection is active', 'Peering'],
+    ['private-peer-routes', 'Both private route tables have peer routes', 'Peering'],
+  ] as const;
+  const checks = definitions.map(([id, name, category]) => ({
+    id, name, category, result: 'unknown' as const, explanation: 'No inventory imported; evidence is unknown.',
+  }));
+  if (!inv) return checks;
+  const set = (id: string, result: ValidationCheck['result'], explanation: string) => {
+    const check = checks.find((item) => item.id === id);
+    if (check) Object.assign(check, { result, explanation });
   };
-  return names[id] || id;
-}
-
-function getCategory(id: string): string {
-  if (id.startsWith('ewb-app') || id === 'bastion-sg-ssh' || id === 'app-sg-ssh-sources' || id === 'icmp-rules' || id === 'no-open-inbound') return 'Security';
-  if (id === 'peering-active' || id === 'peer-routes-exist') return 'Peering';
-  return 'Network';
+  const sshRule = (sg: Inventory['securityGroups'][number] | undefined) => sg?.rules.filter((rule) => rule.direction === 'inbound' && rule.protocol === 'tcp' && rule.fromPort <= 22 && rule.toPort >= 22) ?? [];
+  const bastionSg = findSG(inv, 'ewb-sg-bastion');
+  const bastionSsh = sshRule(bastionSg);
+  if (bastionSg) {
+    const source = bastionSsh[0]?.source ?? '';
+    const [adminIp, adminMask] = source.split('/');
+    const isValidAdmin = adminMask === '32' && isValidIpv4(adminIp);
+    set('bastion-ssh-admin-cidr', bastionSsh.length === 1 && source !== '0.0.0.0/0' && source !== '::/0' && (!adminCidr || source === adminCidr) && isValidAdmin ? 'pass' : 'fail',
+      bastionSsh.length ? `SSH source: ${source || 'unknown'}${adminCidr ? ` (configured admin CIDR: ${adminCidr})` : ''}.` : 'No inbound SSH rule found.');
+  }
+  const bastion = findInstance(inv, 'ewb-bastion');
+  const publicSubnet = inv.subnets.find((subnet) => subnet.name === 'ewb-a-public');
+  if (bastion && publicSubnet) {
+    if (bastion.publicIp === undefined || !bastion.subnetId) {
+      set('bastion-public-subnet', 'unknown', 'Public IP or subnet association was not supplied.');
+    } else {
+      set('bastion-public-subnet', bastion.publicIp && bastion.subnetId === publicSubnet.id ? 'pass' : 'fail', `Bastion public IP ${bastion.publicIp || 'missing'}; subnet ${bastion.subnetId || 'unknown'}.`);
+    }
+  }
+  for (const [name, id] of [['ewb-app-a', 'app-a-no-public-ip'], ['ewb-app-b', 'app-b-no-public-ip']]) {
+    const instance = findInstance(inv, name);
+    if (instance?.publicIp !== undefined) set(id, instance.publicIp ? 'fail' : 'pass', instance.publicIp ? `${name} has public IP ${instance.publicIp}.` : `${name} has no public IP.`);
+  }
+  const appASg = findSG(inv, 'ewb-sg-app-a');
+  const appBSg = findSG(inv, 'ewb-sg-app-b');
+  const bastionId = bastionSg?.id;
+  if (appASg && inv.source !== 'terraform-output') {
+    const rules = sshRule(appASg);
+    const valid = rules.length > 0 && rules.every((rule) => rule.source === '10.10.1.0/24' || rule.source === '10.10.1.10/32' || rule.source === bastionId);
+    set('app-a-ssh-source', valid ? 'pass' : 'fail', valid ? 'App-A SSH is limited to the bastion subnet, host, or security group.' : `App-A SSH sources: ${rules.map((rule) => rule.source).join(', ') || 'none'}.`);
+  }
+  if (appBSg && inv.source !== 'terraform-output') {
+    const ingress = appBSg.rules.filter((rule) => rule.direction === 'inbound');
+    const relevant = ingress;
+    const sourceAllowed = (source: string) => source === '10.10.0.0/16' || source === appASg?.id || (source.includes('/') && ipInCidr(source.split('/')[0], '10.10.0.0/16'));
+    const hasSsh = relevant.some((rule) => rule.protocol === 'tcp' && rule.fromPort <= 22 && rule.toPort >= 22);
+    const hasIcmp = relevant.some((rule) => rule.protocol === 'icmp' || rule.protocol === '-1');
+    const validSources = relevant.every((rule) => sourceAllowed(rule.source));
+    set('app-b-ingress-sources', hasSsh && hasIcmp && validSources ? 'pass' : 'fail', `SSH ${hasSsh ? 'present' : 'missing'}, ICMP ${hasIcmp ? 'present' : 'missing'}; sources ${relevant.map((rule) => rule.source).join(', ') || 'none'}.`);
+  }
+  const a = inv.vpcs.find((vpc) => vpc.name === 'ewb-vpc-a');
+  const b = inv.vpcs.find((vpc) => vpc.name === 'ewb-vpc-b');
+  if (a && b) {
+    if (!isValidCidr(a.cidr) || !isValidCidr(b.cidr)) {
+      set('cidrs-no-overlap', 'unknown', 'One or both VPC CIDRs were not supplied or are invalid.');
+    } else {
+      set('cidrs-no-overlap', cidrsOverlap(a.cidr, b.cidr) ? 'fail' : 'pass', `${a.cidr} and ${b.cidr} ${cidrsOverlap(a.cidr, b.cidr) ? 'overlap' : 'do not overlap'}.`);
+    }
+  }
+  const igwsForB = inv.internetGateways.filter((igw) => igw.attachedVpcId === b?.id);
+  const igwA = inv.internetGateways.find((igw) => igw.name === 'ewb-igw-a');
+  if (inv.source !== 'terraform-output' && (inv.internetGateways.length || inv.vpcs.length)) set('igw-attached-only-a', igwA && igwA.attachedVpcId === a?.id && !inv.internetGateways.some((igw) => igw.attachedVpcId && igw.attachedVpcId !== a?.id) ? 'pass' : 'fail', igwA ? `${igwA.name} attached to ${igwA.attachedVpcId}.` : 'Expected ewb-igw-a was not found or is detached.');
+  if (inv.source !== 'terraform-output' && b && (inv.internetGateways.length || inv.vpcs.length)) set('vpc-b-no-igw', igwsForB.length === 0 ? 'pass' : 'fail', `${igwsForB.length} Internet Gateway(s) attached to VPC B.`);
+  if (inv.natGateways) set('vpc-b-no-nat', inv.natGateways.some((nat) => !nat.vpcId || nat.vpcId === b?.id) ? 'fail' : 'pass', `${inv.natGateways.length} NAT Gateway(s) retrieved; VPC B must have none.`);
+  if (inv.peering && inv.peering.statusCode !== 'unknown') set('peering-active', inv.peering.statusCode === 'active' ? 'pass' : 'fail', `Peering status: ${inv.peering.statusCode}.`);
+  if (inv.peering && inv.source !== 'terraform-output') {
+    const required = [['ewb-rt-a-private', '10.20.0.0/16'], ['ewb-rt-b-private', '10.10.0.0/16']];
+    const missing = required.filter(([name, cidr]) => !inv.routeTables.find((table) => table.name === name)?.routes.some((route) => route.destination === cidr && route.target === inv.peering?.id && route.state === 'active'));
+    if (inv.routeTables.length) set('private-peer-routes', missing.length === 0 ? 'pass' : 'fail', missing.length ? `Missing valid peer route: ${missing.map(([name, cidr]) => `${name} ${cidr} → ${inv.peering?.id}`).join('; ')}.` : 'Both private route tables have active peer routes.');
+  }
+  return checks;
 }
 
 export function getSecuritySummary(checks: ValidationCheck[]): { pass: number; fail: number; unknown: number } {
@@ -311,12 +174,12 @@ interface TestRecordLite {
 
 // Parse ping output
 export function parsePingOutput(output: string): { transmitted: number; received: number; loss: number } | null {
-  const match = output.match(/(\d+)\s+packets transmitted,\s*(\d+)\s+received.*?(\d+(?:\.\d+)?)%\s+packet loss/);
+  const match = output.match(/(\d+)\s+packets transmitted,\s*(\d+)\s+(?:packets\s+)?received.*?(\d+(?:\.\d+)?)%\s+packet loss/i);
   if (!match) return null;
   return {
-    transmitted: parseInt(match[1]),
-    received: parseInt(match[2]),
-    loss: parseFloat(match[3]),
+    transmitted: Number.parseInt(match[1], 10),
+    received: Number.parseInt(match[2], 10),
+    loss: Number.parseFloat(match[3]),
   };
 }
 

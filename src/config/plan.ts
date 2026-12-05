@@ -117,7 +117,6 @@ export const PLAN = {
       { alias: 'ewb-app-b', hostName: '10.20.1.10', proxyJump: 'ewb-bastion' },
     ],
   },
-  costWarning: 'Cost warning: EC2, EBS and public IPv4 addresses can incur AWS charges. Run the cleanup when finished.',
 } as const;
 
 export type Plan = typeof PLAN;

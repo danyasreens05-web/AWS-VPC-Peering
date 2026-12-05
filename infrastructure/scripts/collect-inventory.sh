@@ -68,20 +68,27 @@ sg_arr="$(jq -r '[.SecurityGroups[] | {
   id: .GroupId,
   vpcId: .VpcId,
   rules: (
-    [.IpPermissions[] | {
+    [.IpPermissions[] as $permission | $permission.IpRanges[]? | {
       direction: "inbound",
-      protocol: .IpProtocol,
-      fromPort: .FromPort,
-      toPort: .ToPort,
-      source: (.IpRanges[0].CidrIp // ""),
-      description: (.IpRanges[0].Description // "")
-    }] + [.IpPermissionsEgress[] | {
+      protocol: $permission.IpProtocol,
+      fromPort: ($permission.FromPort // -1),
+      toPort: ($permission.ToPort // -1),
+      source: .CidrIp,
+      description: (.Description // "")
+    }] + [.IpPermissions[] as $permission | $permission.UserIdGroupPairs[]? | {
+      direction: "inbound",
+      protocol: $permission.IpProtocol,
+      fromPort: ($permission.FromPort // -1),
+      toPort: ($permission.ToPort // -1),
+      source: .GroupId,
+      description: (.Description // "")
+    }] + [.IpPermissionsEgress[] as $permission | $permission.IpRanges[]? | {
       direction: "outbound",
-      protocol: .IpProtocol,
-      fromPort: .FromPort,
-      toPort: .ToPort,
-      source: (.IpRanges[0].CidrIp // ""),
-      description: (.IpRanges[0].Description // "")
+      protocol: $permission.IpProtocol,
+      fromPort: ($permission.FromPort // -1),
+      toPort: ($permission.ToPort // -1),
+      source: .CidrIp,
+      description: (.Description // "")
     }]
   )
 }]' <<<"$sgs")"
@@ -98,6 +105,12 @@ inst_arr="$(jq -r '[.Reservations[].Instances[] | {
   securityGroupIds: [.SecurityGroups[].GroupId],
   instanceType: .InstanceType
 }]' <<<"$insts")"
+
+# ── NAT Gateways and Elastic IPs ────────────────────────────────────────────
+nats="$(aws ec2 describe-nat-gateways --filter "$TAG_FILTER" --output json 2>/dev/null)"
+nat_arr="$(jq -r '[.NatGateways[] | {id: .NatGatewayId, state: .State, vpcId: .VpcId}]' <<<"$nats")"
+addresses="$(aws ec2 describe-addresses --filters "$TAG_FILTER" --output json 2>/dev/null)"
+eip_arr="$(jq -r '[.Addresses[] | {allocationId: .AllocationId, associationId: (.AssociationId // ""), publicIp: .PublicIp}]' <<<"$addresses")"
 
 # ── Peering ────────────────────────────────────────────────────────────────
 peering_obj="null"
@@ -127,6 +140,8 @@ inventory="$(jq -n \
   --argjson rts "$rt_arr" \
   --argjson sgs "$sg_arr" \
   --argjson insts "$inst_arr" \
+  --argjson nats "$nat_arr" \
+  --argjson eips "$eip_arr" \
   --argjson peering "$peering_obj" \
   '{
     schemaVersion: ($sv | tonumber),
@@ -139,6 +154,8 @@ inventory="$(jq -n \
     routeTables: $rts,
     securityGroups: $sgs,
     instances: $insts,
+    natGateways: $nats,
+    elasticIps: $eips,
     peering: $peering
   }')"
 

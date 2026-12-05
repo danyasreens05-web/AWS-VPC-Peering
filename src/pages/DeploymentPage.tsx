@@ -10,7 +10,7 @@ import { CheckCircle2, Circle, Terminal, KeyRound, AlertTriangle, FileText } fro
 import { toast } from 'sonner';
 
 export function DeploymentPage() {
-  const { completedSteps, toggleStep } = useApp();
+  const { completedSteps, toggleStep, stepOutputs, setStepOutput, settings, logActivity } = useApp();
   const [bastionIp, setBastionIp] = useState('');
 
   const allScripts = `cd infrastructure/scripts
@@ -62,6 +62,34 @@ Host ewb-app-b
     ProxyJump ewb-bastion`;
   };
 
+  const commandsForStep = (id: number) => {
+    const shellQuote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+    const directory = shellQuote(settings.terraformPath || 'infrastructure/terraform');
+    const profile = settings.profile ? `AWS_PROFILE=${shellQuote(settings.profile)} ` : '';
+    const region = shellQuote(settings.region);
+    const commands: Record<number, string> = {
+      1: `${profile}aws sts get-caller-identity\nterraform -version\nssh -V`,
+      2: `${profile}aws configure list\n${profile}aws ec2 describe-vpcs --region ${region} --output json`,
+      3: `cd ${directory}\nterraform init`,
+      4: `cd ${directory}\n${profile}terraform apply -var='enable_peering=false' -target=aws_vpc.vpc_a -target=aws_vpc.vpc_b -target=aws_subnet.public_a -target=aws_subnet.private_a -target=aws_subnet.private_b -target=aws_internet_gateway.igw_a -target=aws_route_table.rt_a_public -target=aws_route_table.rt_a_private -target=aws_route_table.rt_b_private -target=aws_route_table_association.a_public -target=aws_route_table_association.a_private -target=aws_route_table_association.b_private -target=aws_route.a_public_default -target=aws_security_group.bastion -target=aws_security_group.app_a -target=aws_security_group.app_b -target=aws_vpc_security_group_ingress_rule.bastion_ssh -target=aws_vpc_security_group_ingress_rule.app_a_ssh -target=aws_vpc_security_group_ingress_rule.app_a_icmp_from_b -target=aws_vpc_security_group_ingress_rule.app_b_ssh -target=aws_vpc_security_group_ingress_rule.app_b_icmp_from_a -target=aws_vpc_security_group_egress_rule.bastion_egress -target=aws_vpc_security_group_egress_rule.app_a_egress -target=aws_vpc_security_group_egress_rule.app_b_egress -target=aws_instance.bastion -target=aws_instance.app_a -target=aws_instance.app_b`,
+      5: `ssh ewb-app-a 'ping -c 4 10.20.1.10'\nssh ewb-app-a 'curl --connect-timeout 3 http://10.20.1.10 || true'\nssh ewb-app-a 'traceroute -m 5 10.20.1.10 || true'`,
+      6: `cd ${directory}\n${profile}terraform apply -var='enable_peering=true'`,
+      7: `${profile}aws ec2 describe-route-tables --region ${region} --output json`,
+      8: `ssh ewb-bastion 'ssh ewb-app-a "ping -c 4 10.20.1.10; curl --connect-timeout 3 http://10.20.1.10; traceroute -m 5 10.20.1.10"'`,
+      9: `cd ${directory}\n${profile}terraform output -json > terraform-output.json\n${profile}aws ec2 describe-vpcs --region ${region} --output json`,
+      10: `cd ${directory}\n${profile}terraform destroy`,
+    };
+    return commands[id] || '';
+  };
+
+  const simulateStep = (id: number) => {
+    const output = `[${new Date().toISOString()}] Simulation only — no AWS or Terraform command was executed.\n$ ${commandsForStep(id).split('\n').join('\n$ ')}\n\nStep ${id} (${PLAN.deploymentSteps.find((step) => step.id === id)?.name}) simulated successfully.`;
+    setStepOutput(id, output);
+    if (!completedSteps[id]) toggleStep(id);
+    logActivity('Terraform workflow step simulated', `Step ${id}: ${PLAN.deploymentSteps.find((step) => step.id === id)?.name}`);
+    toast.success(`Step ${id} simulation saved`);
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -83,6 +111,11 @@ Host ewb-app-b
         </CardContent>
       </Card>
 
+      <div>
+        <h2 className="text-lg font-semibold text-slate-900">Preparation references</h2>
+        <p className="mt-1 text-sm text-slate-600">Review the scripts and Terraform variables before starting the deployment steps.</p>
+      </div>
+
       {/* Quick reference */}
       <Card>
         <CardHeader><CardTitle>All Scripts (quick reference)</CardTitle><CardDescription>Run from the infrastructure/scripts directory</CardDescription></CardHeader>
@@ -100,6 +133,7 @@ Host ewb-app-b
       </Card>
 
       {/* SSH config generator */}
+      <h2 className="text-lg font-semibold text-slate-900">Secure access configuration</h2>
       <Card>
         <CardHeader>
           <CardTitle>SSH Config Generator</CardTitle>
@@ -127,7 +161,10 @@ Host ewb-app-b
 
       {/* 10 steps */}
       <div className="space-y-3">
-        <h2 className="text-lg font-bold text-slate-900">10-Step Deployment</h2>
+        <div>
+          <h2 className="text-lg font-bold text-slate-900">10-Step Deployment</h2>
+          <p className="mt-1 text-sm text-slate-600">Follow the sequence, record terminal output, and mark progress as you complete each step.</p>
+        </div>
         {PLAN.deploymentSteps.map((step) => {
           const done = completedSteps[step.id];
           return (
@@ -156,25 +193,25 @@ Host ewb-app-b
                 {step.script && (
                   <div>
                     <p className="text-xs font-semibold text-slate-700 mb-1.5 flex items-center gap-1.5"><Terminal className="h-3.5 w-3.5" /> Command</p>
-                    <CodeBlock code={`cd infrastructure/scripts\n./${step.script}`} label={`./${step.script}`} />
+                    <CodeBlock code={commandsForStep(step.id)} label={`Step ${step.id} CLI commands`} />
                   </div>
                 )}
                 {!step.script && step.id === 2 && (
                   <div>
                     <p className="text-xs font-semibold text-slate-700 mb-1.5 flex items-center gap-1.5"><Terminal className="h-3.5 w-3.5" /> Commands</p>
-                    <CodeBlock code={`# Configure AWS CLI (if not already done)\naws configure\n# Enter your access key, secret key, region ap-south-1, output json\n\n# Verify\naws sts get-caller-identity`} label="AWS CLI configuration" />
+                    <CodeBlock code={commandsForStep(step.id)} label="AWS CLI configuration" />
                   </div>
                 )}
                 {!step.script && step.id === 3 && (
                   <div>
                     <p className="text-xs font-semibold text-slate-700 mb-1.5 flex items-center gap-1.5"><Terminal className="h-3.5 w-3.5" /> Command</p>
-                    <CodeBlock code={`cd infrastructure\nterraform init`} label="terraform init" />
+                    <CodeBlock code={commandsForStep(step.id)} label="terraform init" />
                   </div>
                 )}
                 {!step.script && step.id === 5 && (
                   <div>
                     <p className="text-xs font-semibold text-slate-700 mb-1.5 flex items-center gap-1.5"><Terminal className="h-3.5 w-3.5" /> Commands</p>
-                    <CodeBlock code={`# SSH to App-A via the bastion\nssh ewb-app-a\n\n# From App-A, try to ping App-B (should fail before peering)\nping -c 4 10.20.1.10\n# Expected: 100% packet loss – no route to VPC B yet\n\n# ssh ewb-app-a should work (via ProxyJump)\n# ssh ewb-app-b should NOT work (no route)`} label="Baseline test" />
+                    <CodeBlock code={commandsForStep(step.id)} label="Baseline test commands" />
                   </div>
                 )}
                 {step.id === 9 && (
@@ -189,6 +226,38 @@ Host ewb-app-b
                     </div>
                   </div>
                 )}
+                {!step.script && ![2, 3, 5, 9].includes(step.id) && (
+                  <div>
+                    <p className="text-xs font-semibold text-slate-700 mb-1.5 flex items-center gap-1.5"><Terminal className="h-3.5 w-3.5" /> Commands</p>
+                    <CodeBlock code={commandsForStep(step.id)} label={`Step ${step.id} commands`} />
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="outline" size="sm" onClick={() => simulateStep(step.id)}>Run simulation</Button>
+                  <details className="w-full rounded-md border border-slate-200 p-3">
+                    <summary className="cursor-pointer text-xs font-semibold text-slate-700">Terminal output drawer {stepOutputs[step.id] ? '(saved)' : ''}</summary>
+                    <textarea
+                      value={stepOutputs[step.id] || ''}
+                      onChange={(event) => setStepOutput(step.id, event.target.value)}
+                      placeholder="Paste real terminal output or run the safe simulation above..."
+                      className="mt-3 min-h-[110px] w-full rounded-md border border-slate-300 p-2 font-mono text-[11px]"
+                      aria-label={`Terminal output for step ${step.id}`}
+                    />
+                    <Button
+                      className="mt-2"
+                      variant="outline"
+                      size="sm"
+                      disabled={!stepOutputs[step.id]?.trim()}
+                      onClick={() => {
+                        if (!completedSteps[step.id]) toggleStep(step.id);
+                        logActivity('Terraform terminal output recorded', `Step ${step.id}: ${PLAN.deploymentSteps.find((item) => item.id === step.id)?.name}`);
+                        toast.success(`Step ${step.id} output recorded`);
+                      }}
+                    >
+                      Record output and complete step
+                    </Button>
+                  </details>
+                </div>
                 <div>
                   <p className="text-xs font-semibold text-slate-700 mb-1">Expected result</p>
                   <p className="text-xs text-slate-500">

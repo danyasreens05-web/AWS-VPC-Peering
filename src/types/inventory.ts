@@ -1,8 +1,9 @@
-export type VpcState = 'available' | 'pending' | 'deleted';
-export type InstanceState = 'running' | 'stopped' | 'terminated' | 'pending' | 'stopping';
-export type PeeringStatusCode = 'active' | 'pending-acceptance' | 'provisioning' | 'failed' | 'rejected' | 'deleted';
+export type VpcState = 'available' | 'pending' | 'deleted' | 'unknown';
+export type InstanceState = 'running' | 'stopped' | 'terminated' | 'pending' | 'stopping' | 'unknown';
+export type PeeringStatusCode = 'active' | 'pending-acceptance' | 'provisioning' | 'failed' | 'rejected' | 'deleted' | 'unknown';
 export type Phase = 'base' | 'peering';
-export type RouteState = 'active' | 'blackhole' | 'pending';
+export type RouteState = 'active' | 'blackhole' | 'pending' | 'unknown';
+export type InventorySource = 'terraform-state' | 'terraform-output' | 'aws-sdk' | 'inventory-json' | 'demo';
 
 export interface InventoryVpc {
   name: string;
@@ -17,7 +18,7 @@ export interface InventorySubnet {
   vpcId: string;
   cidr: string;
   az: string;
-  mapPublicIpOnLaunch: boolean;
+  mapPublicIpOnLaunch: boolean | null;
 }
 
 export interface InventoryIgw {
@@ -62,7 +63,7 @@ export interface InventoryInstance {
   id: string;
   state: InstanceState;
   privateIp: string;
-  publicIp: string | null;
+  publicIp: string | null | undefined;
   subnetId: string;
   securityGroupIds: string[];
   instanceType: string;
@@ -84,6 +85,7 @@ export interface Inventory {
   generatedAt: string;
   region: string;
   phase: Phase;
+  source?: InventorySource;
   sample?: boolean;
   vpcs: InventoryVpc[];
   subnets: InventorySubnet[];
@@ -92,6 +94,16 @@ export interface Inventory {
   securityGroups: InventorySecurityGroup[];
   instances: InventoryInstance[];
   peering: InventoryPeering | null;
+  natGateways?: { id: string; state: string; vpcId?: string }[];
+  elasticIps?: { allocationId: string; associationId: string; publicIp: string }[];
+}
+
+export interface DashboardSettings {
+  region: string;
+  profile: string;
+  terraformPath: string;
+  adminCidr: string;
+  mode: 'demo' | 'live';
 }
 
 export type DeployStatus = 'NOT_DEPLOYED' | 'DEPLOYING' | 'ACTIVE' | 'FAILED' | 'DESTROYED' | 'UNKNOWN';
@@ -106,12 +118,13 @@ export interface ValidationCheck {
   explanation: string;
 }
 
-export type TestStatus = 'not-run' | 'passed-manual' | 'passed-automated' | 'failed';
+export type TestStatus = 'not-run' | 'passed-manual' | 'passed-automated' | 'failed' | 'simulated';
 
 export interface TestRecord {
   id: string;
   name: string;
   status: TestStatus;
+  simulationOutcome?: 'pass' | 'fail' | 'unknown';
   location: string;
   actualOutput: string;
   parsedResult?: { transmitted: number; received: number; loss: number };

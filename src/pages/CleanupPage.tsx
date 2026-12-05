@@ -8,18 +8,22 @@ import { Textarea, Label, Input } from '@/components/ui/Input';
 import { CodeBlock } from '@/components/ui/CodeBlock';
 import { Trash2, AlertTriangle, CheckCircle2, Terminal, DollarSign, Lock } from 'lucide-react';
 import { toast } from 'sonner';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 
 export function CleanupPage() {
-  const { cleanupEvidence, setCleanupEvidence } = useApp();
+  const { cleanupEvidence, setCleanupEvidence, inventory, settings, logActivity } = useApp();
   const [output, setOutput] = useState(cleanupEvidence?.output || '');
   const [confirmed, setConfirmed] = useState(false);
   const [destroyTyped, setDestroyTyped] = useState('');
+  const [showDestroyDialog, setShowDestroyDialog] = useState(false);
+  const [destroyConfirmed, setDestroyConfirmed] = useState(false);
 
-  const cleanupCommand = `cd infrastructure
-terraform destroy -auto-approve
+  const shellQuote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+  const cleanupCommand = `cd ${shellQuote(settings.terraformPath)}
+AWS_PROFILE=${shellQuote(settings.profile || 'default')} terraform destroy
 
 # Or use the cleanup script
-cd scripts
+cd ../scripts
 ./cleanup.sh
 
 # Verify everything is gone
@@ -29,7 +33,10 @@ aws ec2 describe-vpcs --filters "Name=tag:Project,Values=EWB-VPC-Peering" --quer
 aws ec2 describe-instances --filters "Name=tag:Project,Values=EWB-VPC-Peering" --query "Reservations[].Instances[].InstanceId" --output text
 # Expected: empty output`;
 
-  const destroyUnlocked = destroyTyped.trim() === 'DESTROY';
+  const destroyUnlocked = destroyTyped.trim() === 'DESTROY' && confirmed && destroyConfirmed;
+  const runningInstances = inventory?.instances.filter((instance) => instance.state === 'running').length;
+  const activePeerings = inventory?.peering?.statusCode === 'active' ? 1 : 0;
+  const unattachedEips = inventory?.elasticIps?.filter((eip) => !eip.associationId).length;
 
   const saveEvidence = () => {
     if (!output.trim()) {
@@ -61,6 +68,27 @@ aws ec2 describe-instances --filters "Name=tag:Project,Values=EWB-VPC-Peering" -
               <p>The cleanup destroys everything tagged with Project={PLAN.project.tagValue}. Verify the output shows no remaining resources.</p>
             </div>
           </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Zero-Billing Verification Checklist</CardTitle>
+          <CardDescription>Import fresh post-destroy state or AWS responses to verify the remaining resources.</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3 sm:grid-cols-3">
+          {[
+            { label: 'Running EC2 instances', value: runningInstances, expected: 0 },
+            { label: 'Active peering connections', value: inventory ? activePeerings : undefined, expected: 0 },
+            { label: 'Unattached Elastic IPs', value: unattachedEips, expected: 0 },
+          ].map((item) => (
+            <div key={item.label} className="rounded-md border border-slate-200 p-3">
+              <p className="text-xs text-slate-500">{item.label}</p>
+              <Badge className="mt-2" variant={item.value === undefined ? 'outline' : item.value === item.expected ? 'success' : 'danger'}>
+                {item.value === undefined ? 'Unknown — import state' : `${item.value} / expected ${item.expected}`}
+              </Badge>
+            </div>
+          ))}
         </CardContent>
       </Card>
 
@@ -97,8 +125,32 @@ aws ec2 describe-instances --filters "Name=tag:Project,Values=EWB-VPC-Peering" -
               <p className="mt-1.5 text-xs text-amber-600">Type DESTROY exactly (all caps) to continue.</p>
             )}
           </div>
+          <Button variant="danger" size="sm" disabled={destroyTyped.trim() !== 'DESTROY' || !confirmed || destroyConfirmed} onClick={() => setShowDestroyDialog(true)}>
+            Review destroy confirmation
+          </Button>
         </CardContent>
       </Card>
+
+      <Dialog open={showDestroyDialog} onOpenChange={setShowDestroyDialog}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Confirm Terraform destroy</DialogTitle>
+            <DialogDescription>This reveals a command for you to copy and run locally. The dashboard will not execute it or contact AWS.</DialogDescription>
+          </DialogHeader>
+          <div className="rounded-md border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+            Destroy project resources in <code>{settings.terraformPath}</code> using AWS profile <code>{settings.profile || 'default'}</code>. This action is destructive.
+          </div>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setShowDestroyDialog(false)}>Cancel</Button>
+            <Button variant="danger" size="sm" onClick={() => {
+              setDestroyConfirmed(true);
+              setShowDestroyDialog(false);
+              logActivity('Confirmed Terraform destroy workflow', `Command unlocked for ${settings.terraformPath}; execution remains local.`);
+              toast.info('Destroy command unlocked — review and execute it in your terminal.');
+            }}>I understand — unlock command</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Commands — locked until DESTROY is typed */}
       <Card className={destroyUnlocked ? '' : 'opacity-50 pointer-events-none'}>

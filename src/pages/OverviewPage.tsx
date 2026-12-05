@@ -2,23 +2,25 @@ import { useApp } from '@/hooks/useApp';
 import { Card, CardContent } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { PLAN } from '@/config/plan';
-import { deriveDeployStatus, derivePhase, validateInventory, getSecuritySummary, getConnectivityStatus } from '@/utils/validate';
+import { deriveDeployStatus, validateInventory, getSecuritySummary, getConnectivityStatus } from '@/utils/validate';
 import { StatusBadge } from '@/components/ui/Badge';
 import { CheckCircle2, Circle, Cloud, Server, Network, Shield, Activity, AlertTriangle, Link2, FileWarning } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { Button } from '@/components/ui/Button';
+import { getDeploymentPhase } from '@/utils/deployment';
 
 export function OverviewPage() {
-  const { inventory, completedSteps, activities, tests } = useApp();
+  const { inventory, completedSteps, activities, tests, settings, loadSampleTerraformState, clearDashboardState } = useApp();
 
   const deployStatus = deriveDeployStatus(inventory);
-  const phase = derivePhase(inventory);
-  const checks = validateInventory(inventory);
+  const checks = validateInventory(inventory, settings.adminCidr);
   const securitySummary = getSecuritySummary(checks);
   const testList = Object.values(tests);
   const connectivity = getConnectivityStatus(testList);
 
   const completedCount = Object.values(completedSteps).filter(Boolean).length;
   const totalSteps = PLAN.deploymentSteps.length;
+  const phase = getDeploymentPhase(completedSteps);
 
   const retrievedVpcCount = inventory?.vpcs.length ?? 0;
   const retrievedEc2Count = inventory?.instances.length ?? 0;
@@ -29,9 +31,13 @@ export function OverviewPage() {
         <h1 className="text-2xl font-bold text-slate-900">Project Overview</h1>
         <p className="mt-1 text-sm text-slate-500">{PLAN.project.fullTitle}</p>
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <Badge variant="info">Region: {PLAN.region} ({PLAN.regionName})</Badge>
+          <Badge variant="info">Region: {settings.region} ({PLAN.regionName})</Badge>
           <Badge variant="neutral">Phase: {phase}</Badge>
           <StatusBadge status={deployStatus} />
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button size="sm" variant="primary" onClick={loadSampleTerraformState}>Load Sample terraform.tfstate (Peering Active)</Button>
+          <Button size="sm" variant="outline" onClick={clearDashboardState}>Reset / Clear State</Button>
         </div>
       </div>
 
@@ -42,8 +48,8 @@ export function OverviewPage() {
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-xs text-slate-500">VPCs</p>
-                <p className="text-2xl font-bold text-slate-900">2 <span className="text-sm font-normal text-slate-400">configured</span></p>
-                <p className="text-xs text-slate-400 mt-0.5">{retrievedVpcCount} retrieved</p>
+                <p className="text-2xl font-bold text-slate-900">{inventory ? retrievedVpcCount : '—'} <span className="text-sm font-normal text-slate-400">retrieved</span></p>
+                <p className="text-xs text-slate-400 mt-0.5">{inventory ? `${retrievedVpcCount} of ${PLAN.vpcs.length} expected` : 'No state imported'}</p>
               </div>
               <Network className="h-8 w-8 text-[#14213D]" />
             </div>
@@ -54,8 +60,8 @@ export function OverviewPage() {
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-xs text-slate-500">EC2 Instances</p>
-                <p className="text-2xl font-bold text-slate-900">3 <span className="text-sm font-normal text-slate-400">configured</span></p>
-                <p className="text-xs text-slate-400 mt-0.5">{retrievedEc2Count} retrieved</p>
+                <p className="text-2xl font-bold text-slate-900">{inventory ? retrievedEc2Count : '—'} <span className="text-sm font-normal text-slate-400">retrieved</span></p>
+                <p className="text-xs text-slate-400 mt-0.5">{inventory ? `${retrievedEc2Count} of ${PLAN.instances.length} expected` : 'No state imported'}</p>
               </div>
               <Server className="h-8 w-8 text-[#FF9900]" />
             </div>
@@ -66,8 +72,8 @@ export function OverviewPage() {
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-xs text-slate-500">Peering Status</p>
-                <div className="mt-1"><StatusBadge status={deployStatus} /></div>
-                <p className="text-xs text-slate-400 mt-0.5">{inventory?.peering ? inventory.peering.statusCode : 'Not in inventory'}</p>
+                <div className="mt-1"><Badge variant={inventory?.peering?.statusCode === 'active' ? 'success' : inventory?.peering ? 'warning' : 'outline'}>{inventory?.peering ? `${inventory.peering.statusCode === 'active' ? 'Active' : inventory.peering.statusCode} · ${inventory.peering.id.slice(0, 8)}…` : 'Not imported'}</Badge></div>
+                <p className="text-xs text-slate-400 mt-0.5">{inventory?.peering?.id || 'No peering ID retrieved'}</p>
               </div>
               <Link2 className="h-8 w-8 text-[#38BDF8]" />
             </div>
@@ -162,7 +168,7 @@ export function OverviewPage() {
               <ul className="space-y-2 max-h-64 overflow-y-auto">
                 {activities.slice(0, 10).map((a) => (
                   <li key={a.id} className="text-xs">
-                    <span className="text-slate-400">{new Date(a.timestamp).toLocaleTimeString()}</span>
+                    <span className="text-slate-400">{new Date(a.timestamp).toLocaleString()}</span>
                     <span className="text-slate-700 font-medium ml-2">{a.action}</span>
                     <p className="text-slate-500 ml-1">{a.detail}</p>
                   </li>
@@ -198,22 +204,6 @@ export function OverviewPage() {
               <FileWarning className="h-5 w-5 text-[#38BDF8] mb-1" />
               <p className="font-medium text-slate-700">Report</p>
             </Link>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Important warnings */}
-      <Card className="border-amber-200 bg-amber-50">
-        <CardContent className="p-4">
-          <div className="flex items-start gap-2">
-            <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
-            <div className="text-xs text-amber-800 space-y-1">
-              <p className="font-semibold">Important Warnings</p>
-              <p>• EC2, EBS and public IPv4 addresses can incur AWS charges. Run the cleanup when finished.</p>
-              <p>• This app does NOT deploy AWS resources. Use the terminal commands in the Deployment Center.</p>
-              <p>• Never upload your .pem private key or AWS credentials anywhere in this app.</p>
-              <p>• All statuses are UNKNOWN until you import an inventory.json collected after deployment.</p>
-            </div>
           </div>
         </CardContent>
       </Card>

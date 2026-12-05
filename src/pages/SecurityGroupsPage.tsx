@@ -2,10 +2,14 @@ import { PLAN } from '@/config/plan';
 import { useApp } from '@/hooks/useApp';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
 import { Shield, ShieldAlert, Info } from 'lucide-react';
+import { validateInventory, getSecuritySummary } from '@/utils/validate';
 
 export function SecurityGroupsPage() {
-  const { inventory } = useApp();
+  const { inventory, settings, logActivity, misconfiguration, setMisconfiguration } = useApp();
+  const checks = validateInventory(inventory, settings.adminCidr);
+  const summary = getSecuritySummary(checks);
 
   const isDangerous = (source: string) => source === '0.0.0.0/0' || source === '::/0';
 
@@ -29,11 +33,57 @@ export function SecurityGroupsPage() {
         </CardContent>
       </Card>
 
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <CardTitle>12 Automated Security Validation Checks</CardTitle>
+            <div className="flex gap-2">
+              <Badge variant="success">{summary.pass} PASS</Badge>
+              <Badge variant="danger">{summary.fail} FAIL</Badge>
+              <Badge variant="outline">{summary.unknown} UNKNOWN</Badge>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          {checks.map((check) => (
+            <div key={check.id} className="flex items-start justify-between gap-3 rounded-md border border-slate-200 p-3">
+              <div>
+                <p className="text-xs font-semibold text-slate-800">{check.name}</p>
+                <p className="mt-1 text-[11px] text-slate-500">{check.explanation}</p>
+              </div>
+              <Badge variant={check.result === 'pass' ? 'success' : check.result === 'fail' ? 'danger' : 'outline'}>
+                {check.result.toUpperCase()}
+              </Badge>
+            </div>
+          ))}
+          {inventory && (
+            <Button className="mt-2" variant="outline" size="sm" onClick={() => logActivity('Security checks executed', `${summary.pass} passed, ${summary.fail} failed, ${summary.unknown} unknown.`)}>
+              Re-run checks & record activity
+            </Button>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <div>
+            <p className="text-sm font-semibold text-slate-800">Simulate Misconfiguration</p>
+            <p className="mt-1 text-xs text-slate-500">Apply a reversible state overlay to verify that checks and other views react.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant={misconfiguration === 'none' ? 'secondary' : 'outline'} onClick={() => setMisconfiguration('none')}>Off</Button>
+            <Button size="sm" variant={misconfiguration === 'missing-return-route' ? 'warning' : 'outline'} onClick={() => setMisconfiguration(misconfiguration === 'missing-return-route' ? 'none' : 'missing-return-route')}>Missing b-private return route</Button>
+            <Button size="sm" variant={misconfiguration === 'open-bastion-ssh' ? 'danger' : 'outline'} onClick={() => setMisconfiguration(misconfiguration === 'open-bastion-ssh' ? 'none' : 'open-bastion-ssh')}>Open bastion SSH</Button>
+          </div>
+        </CardContent>
+      </Card>
+
       {/* SG cards */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {PLAN.securityGroups.map((sg) => {
           const ret = inventory?.securityGroups.find((s) => s.name === sg.name);
-          const hasDangerous = sg.rules.some((r) => isDangerous(r.source)) || (ret?.rules.some((r) => isDangerous(r.source)) ?? false);
+          const rules = ret?.rules ?? sg.rules;
+          const hasDangerous = rules.some((r) => r.direction === 'inbound' && isDangerous(r.source));
 
           return (
             <Card key={sg.name} className={hasDangerous ? 'border-red-300' : ''}>
@@ -55,9 +105,8 @@ export function SecurityGroupsPage() {
 
                 <div className="space-y-2">
                   <p className="text-xs font-semibold text-slate-700">Inbound Rules</p>
-                  {sg.rules.filter((r) => r.direction === 'inbound').map((rule, idx) => {
-                    const retRule = ret?.rules.filter((r) => r.direction === 'inbound')[idx];
-                    const dangerous = isDangerous(rule.source) || (retRule && isDangerous(retRule.source));
+                  {rules.filter((r) => r.direction === 'inbound').map((rule, idx) => {
+                    const dangerous = isDangerous(rule.source);
                     return (
                       <div key={idx} className={`rounded-md border p-2 text-xs ${dangerous ? 'border-red-300 bg-red-50' : 'border-slate-200'}`}>
                         <div className="flex items-center justify-between">
@@ -72,12 +121,18 @@ export function SecurityGroupsPage() {
                           <span className="font-mono text-slate-700">{rule.source}</span>
                         </div>
                         <p className="mt-1 text-slate-500">{rule.description}</p>
-                        {retRule && (
-                          <p className="mt-1 text-[10px] text-slate-400">Retrieved: {retRule.protocol} {retRule.fromPort} from {retRule.source}</p>
-                        )}
                       </div>
                     );
                   })}
+                </div>
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold text-slate-700">Outbound Rules</p>
+                  {rules.filter((rule) => rule.direction === 'outbound').length ? rules.filter((rule) => rule.direction === 'outbound').map((rule, idx) => (
+                    <div key={`${rule.source}-${idx}`} className="rounded-md border border-slate-200 p-2 text-xs">
+                      <span className="font-mono font-semibold">{rule.protocol.toUpperCase()}</span>
+                      <span className="ml-2">{rule.fromPort}-{rule.toPort} → {rule.source || 'all destinations'}</span>
+                    </div>
+                  )) : <p className="text-[11px] text-slate-400">No outbound rules retrieved.</p>}
                 </div>
 
                 <div className="rounded-md bg-slate-50 p-2 text-[11px] text-slate-500">

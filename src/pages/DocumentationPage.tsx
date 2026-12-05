@@ -36,12 +36,12 @@ const SECTIONS = [
 ];
 
 export function DocumentationPage() {
-  const { inventory, tests, docForm, updateDocForm, activities, cleanupEvidence, completedSteps } = useApp();
+  const { inventory, tests, docForm, updateDocForm, activities, cleanupEvidence, completedSteps, settings } = useApp();
   const [copied, setCopied] = useState(false);
 
   const deployStatus = deriveDeployStatus(inventory);
   const phase = derivePhase(inventory);
-  const checks = validateInventory(inventory);
+  const checks = validateInventory(inventory, settings.adminCidr);
   const securitySummary = getSecuritySummary(checks);
   const testList = Object.values(tests);
   const connectivity = getConnectivityStatus(testList);
@@ -51,6 +51,11 @@ export function DocumentationPage() {
     const passedTests = testList.filter((t) => t.status === 'passed-manual' || t.status === 'passed-automated');
     const failedTests = testList.filter((t) => t.status === 'failed');
     const t6 = tests['t6'];
+    const supplied = (value: string | number | boolean | null | undefined) => {
+      if (value === undefined || value === null || value === '' || value === 'unknown') return 'Unknown / not supplied';
+      return String(value);
+    };
+    const publicIp = (value: string | null | undefined) => value === undefined ? 'Unknown / not supplied' : value || 'None';
 
     return `# ${docForm.projectTitle || PLAN.project.fullTitle}
 
@@ -91,7 +96,10 @@ ${PLAN.internetGateways.map((g) => `- **${g.name}**: attached to ${g.vpcName}, s
 VPC B has NO internet gateway by design.
 
 ## 8. Route Tables
-${PLAN.routeTables.map((rt) => `- **${rt.name}**: VPC ${rt.vpcName}, subnet ${rt.associatedSubnet}, purpose: ${rt.purpose}\n  Routes:\n${rt.routes.map((r) => `  - ${r.destination} → ${r.target} (Phase ${r.phase}: ${r.explanation})`).join('\n')}${inventory ? `\n  Retrieved ID: ${inventory.routeTables.find((i) => i.name === rt.name)?.id || '—'}` : ''}`).join('\n\n')}
+${PLAN.routeTables.map((rt) => {
+      const retrieved = inventory?.routeTables.find((i) => i.name === rt.name);
+      return `- **${rt.name}**: VPC ${rt.vpcName}, subnet ${rt.associatedSubnet}, purpose: ${rt.purpose}\n  Configured routes:\n${rt.routes.map((r) => `  - ${r.destination} → ${r.target} (Phase ${r.phase}: ${r.explanation})`).join('\n')}${retrieved ? `\n  Retrieved ID: ${retrieved.id}\n  Retrieved routes:\n${retrieved.routes.map((r) => `  - ${r.destination} → ${r.target} (${r.state})`).join('\n') || '  - No routes retrieved'}` : ''}`;
+    }).join('\n\n')}
 
 ## 9. Security Groups
 ${PLAN.securityGroups.map((sg) => `- **${sg.name}**: VPC ${sg.vpcName}, attached to ${sg.attachedInstance}, purpose: ${sg.purpose}\n  Inbound rules:\n${sg.rules.filter((r) => r.direction === 'inbound').map((r) => `  - ${r.protocol.toUpperCase()} ${r.fromPort}-${r.toPort} from ${r.source}: ${r.description}`).join('\n')}${inventory ? `\n  Retrieved ID: ${inventory.securityGroups.find((i) => i.name === sg.name)?.id || '—'}` : ''}`).join('\n\n')}
@@ -129,6 +137,7 @@ ${PLAN.deploymentSteps.map((s) => `- [${completedSteps[s.id] ? 'x' : ' '}] Step 
 - Passed: ${securitySummary.pass}
 - Failed: ${securitySummary.fail}
 - Unknown: ${securitySummary.unknown}
+- Result: ${securitySummary.pass}/12 passed
 
 ### Check Details
 ${checks.map((c) => `- [${c.result.toUpperCase()}] ${c.name} (${c.category}): ${c.explanation}`).join('\n')}
@@ -140,13 +149,17 @@ ${checks.map((c) => `- [${c.result.toUpperCase()}] ${c.name} (${c.category}): ${
 - Automated passes: ${testList.filter((t) => t.status === 'passed-automated').length}
 - Manual passes: ${testList.filter((t) => t.status === 'passed-manual').length}
 
+### Isolation Proof Comparison
+- Baseline before peering: ${tests.t1?.actualOutput ? tests.t1.actualOutput : 'Not run — expected 100% packet loss / timeout.'}
+- Post-peering: ${tests.t2?.actualOutput ? tests.t2.actualOutput : 'Not run — expected 0% packet loss / <5ms RTT.'}
+
 ## 17. Test Details (per test)
 ${testList.length === 0 ? 'No tests recorded yet.' : testList.map((t) => `### ${t.name}
 - **Status:** ${t.status}
 - **Location:** ${t.location || 'N/A'}
 - **Timestamp:** ${t.timestamp || 'N/A'}
 ${t.parsedResult ? `- **Parsed:** ${t.parsedResult.transmitted} transmitted, ${t.parsedResult.received} received, ${t.parsedResult.loss}% loss` : ''}
-${t.screenshotDataUrls?.length ? `- **Screenshots:** ${t.screenshotDataUrls.length} attached` : ''}
+${Math.max(t.screenshotIds?.length || 0, t.screenshotDataUrls?.length || 0) ? `- **Screenshots:** ${Math.max(t.screenshotIds?.length || 0, t.screenshotDataUrls?.length || 0)} attached (stored locally in browser IndexedDB)` : ''}
 ${t.actualOutput ? `\n**Output:**\n\`\`\`\n${t.actualOutput}\n\`\`\`` : ''}
 ${t.notes ? `\n**Notes:** ${t.notes}` : ''}`).join('\n\n')}
 
@@ -159,29 +172,30 @@ ${t6.notes ? `**Notes:** ${t6.notes}` : ''}` : 'Controlled failure test not reco
 
 ## 19. Infrastructure Inventory
 ${inventory ? `**Generated at:** ${inventory.generatedAt}
+**Source:** ${inventory.source || 'legacy inventory JSON'}
 **Phase:** ${inventory.phase}
-**Region:** ${inventory.region}
+**Region:** ${supplied(inventory.region)}
 
 ### VPCs
-${inventory.vpcs.map((v) => `- ${v.name} (${v.id}): ${v.cidr}, state=${v.state}`).join('\n')}
+${inventory.vpcs.map((v) => `- ${v.name} (${v.id}): ${supplied(v.cidr)}, state=${supplied(v.state)}`).join('\n')}
 
 ### Subnets
-${inventory.subnets.map((s) => `- ${s.name} (${s.id}): VPC ${s.vpcId}, ${s.cidr}, AZ ${s.az}, mapPublicIp=${s.mapPublicIpOnLaunch}`).join('\n')}
+${inventory.subnets.map((s) => `- ${s.name} (${s.id}): VPC ${supplied(s.vpcId)}, ${supplied(s.cidr)}, AZ ${supplied(s.az)}, mapPublicIp=${supplied(s.mapPublicIpOnLaunch)}`).join('\n')}
 
 ### Internet Gateways
-${inventory.internetGateways.map((g) => `- ${g.name} (${g.id}): attachedVpc=${g.attachedVpcId}, state=${g.state}`).join('\n')}
+${inventory.internetGateways.length ? inventory.internetGateways.map((g) => `- ${g.name} (${g.id}): attachedVpc=${supplied(g.attachedVpcId)}, state=${supplied(g.state)}`).join('\n') : 'Unknown / not supplied'}
 
 ### Route Tables
-${inventory.routeTables.map((rt) => `- ${rt.name} (${rt.id}): VPC ${rt.vpcId}, subnets=[${rt.associatedSubnetIds.join(', ')}], routes:\n${rt.routes.map((r) => `  - ${r.destination} → ${r.target} (${r.state})`).join('\n')}`).join('\n\n')}
+${inventory.routeTables.map((rt) => `- ${rt.name} (${rt.id}): VPC ${supplied(rt.vpcId)}, subnets=[${rt.associatedSubnetIds.length ? rt.associatedSubnetIds.join(', ') : 'Unknown / not supplied'}], routes:\n${rt.routes.length ? rt.routes.map((r) => `  - ${r.destination} → ${r.target} (${supplied(r.state)})`).join('\n') : '  - Unknown / not supplied'}`).join('\n\n')}
 
 ### Security Groups
-${inventory.securityGroups.map((sg) => `- ${sg.name} (${sg.id}): VPC ${sg.vpcId}, rules:\n${sg.rules.map((r) => `  - ${r.direction} ${r.protocol} ${r.fromPort}-${r.toPort} from ${r.source}: ${r.description}`).join('\n')}`).join('\n\n')}
+${inventory.securityGroups.map((sg) => `- ${sg.name} (${sg.id}): VPC ${supplied(sg.vpcId)}, rules:\n${sg.rules.length ? sg.rules.map((r) => `  - ${r.direction} ${r.protocol} ${r.fromPort}-${r.toPort} from ${r.source}: ${r.description}`).join('\n') : inventory.source === 'terraform-output' ? '  - Unknown / not supplied' : '  - No rules retrieved'}`).join('\n\n')}
 
 ### Instances
-${inventory.instances.map((i) => `- ${i.name} (${i.id}): state=${i.state}, privateIp=${i.privateIp}, publicIp=${i.publicIp || 'none'}, subnet=${i.subnetId}, type=${i.instanceType}`).join('\n')}
+${inventory.instances.map((i) => `- ${i.name} (${i.id}): state=${supplied(i.state)}, privateIp=${supplied(i.privateIp)}, publicIp=${publicIp(i.publicIp)}, subnet=${supplied(i.subnetId)}, type=${supplied(i.instanceType)}`).join('\n')}
 
 ### Peering
-${inventory.peering ? `- ${inventory.peering.name} (${inventory.peering.id}): ${inventory.peering.statusCode}, requester=${inventory.peering.requesterVpcId}, accepter=${inventory.peering.accepterVpcId}` : 'None'}` : 'No inventory imported.'}
+${inventory.peering ? `- ${inventory.peering.name} (${inventory.peering.id}): ${supplied(inventory.peering.statusCode)}, requester=${supplied(inventory.peering.requesterVpcId)}, accepter=${supplied(inventory.peering.accepterVpcId)}` : 'Unknown / not supplied'}` : 'No inventory imported.'}
 
 ## 20. Cleanup Evidence
 ${cleanupEvidence ? `Cleanup completed at ${cleanupEvidence.timestamp}\n\n**Output:**\n\`\`\`\n${cleanupEvidence.output}\n\`\`\`` : 'No cleanup evidence recorded.'}
@@ -322,7 +336,7 @@ Generated by VPC Peering Dashboard on ${new Date().toISOString()}`;
               <CardTitle className="flex items-center gap-2"><FileText className="h-5 w-5 text-[#FF9900]" /> Report Preview ({SECTIONS.length} sections)</CardTitle>
               <div className="flex gap-2 flex-wrap">
                 <Button variant="outline" size="sm" onClick={handleCopy}>{copied ? <CheckCircle2 className="h-4 w-4 text-green-500" /> : <Copy className="h-4 w-4" />} Copy</Button>
-                <Button variant="outline" size="sm" onClick={handleDownloadMd}><Download className="h-4 w-4" /> .md</Button>
+                <Button variant="outline" size="sm" onClick={handleDownloadMd}><Download className="h-4 w-4" /> Generate Submission Report (.md)</Button>
                 <Button variant="outline" size="sm" onClick={handleDownload}><Download className="h-4 w-4" /> .json</Button>
                 <Button variant="primary" size="sm" onClick={handleExportPdf}><Printer className="h-4 w-4" /> Export PDF</Button>
               </div>

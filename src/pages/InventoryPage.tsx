@@ -5,36 +5,61 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/Tabs';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/Table';
 import { Badge } from '@/components/ui/Badge';
 import { InventoryImportControl } from '@/components/InventoryImportControl';
-import { downloadCsv, downloadJson } from '@/services/inventory';
+import { downloadCsv } from '@/services/inventory';
 import { toast } from 'sonner';
 import { Download } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 
 export function InventoryPage() {
-  const { inventory } = useApp();
+  const { inventory, loadSampleTerraformState, clearDashboardState } = useApp();
 
   const exportCsv = (type: string, rows: Record<string, string | number | null | undefined>[]) => {
     downloadCsv(rows, `${type}-inventory.csv`);
     toast.success(`Exported ${type}.csv`);
   };
 
-  const renderCell = (configured: string, retrieved?: string) => (
+  const renderCell = (configured: string, retrieved?: string) => {
+    const supplied = Boolean(retrieved?.trim()) && retrieved !== 'unknown' && retrieved !== 'Unknown / not supplied';
+    return (
     <div className="flex items-center gap-1.5">
-      <span>{retrieved || configured}</span>
-      {retrieved ? <Badge variant="success" className="text-[9px]">Retrieved</Badge> : <Badge variant="neutral" className="text-[9px]">Configured</Badge>}
+      <span>{supplied ? retrieved : inventory ? 'Unknown / not supplied' : configured}</span>
+      <Badge variant={supplied ? 'success' : inventory ? 'warning' : 'neutral'} className="text-[9px]">{supplied ? 'Retrieved' : inventory ? 'Not supplied' : 'Configured'}</Badge>
     </div>
-  );
+    );
+  };
 
   return (
     <div className="space-y-4">
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Inventory</h1>
-        <p className="mt-1 text-sm text-slate-500">Configured resources and retrieved data from AWS. Import an inventory.json to see live IDs and states.</p>
+        <p className="mt-1 text-sm text-slate-500">Configured resources and retrieved data from Terraform state, Terraform outputs, or AWS SDK responses.</p>
       </div>
 
       <Card>
+        <CardHeader>
+          <CardTitle>State import and quick actions</CardTitle>
+          <p className="text-sm text-slate-600">Import actual state first; sample data is clearly marked and does not represent live AWS evidence.</p>
+        </CardHeader>
         <CardContent className="p-4">
           <InventoryImportControl />
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button size="sm" variant="primary" onClick={loadSampleTerraformState}>Load Sample terraform.tfstate (Peering Active)</Button>
+            <Button size="sm" variant="outline" onClick={clearDashboardState}>Reset / Clear State</Button>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-semibold text-slate-600">Drift Check</span>
+            {([
+              ['VPCs', inventory?.vpcs.length ?? 0, 2],
+              ['EC2', inventory?.instances.length ?? 0, 3],
+              ['Peering', inventory?.peering ? 1 : 0, 1],
+              ['Route Tables', inventory?.routeTables.length ?? 0, 3],
+              ['Security Groups', inventory?.securityGroups.length ?? 0, 3],
+            ] as const).map(([label, actual, expected]) => (
+              <Badge key={label} variant={!inventory ? 'outline' : actual === expected ? 'success' : 'warning'}>
+                {label}: {!inventory ? 'unknown' : `${actual}/${expected}`}
+              </Badge>
+            ))}
+          </div>
         </CardContent>
       </Card>
 
@@ -78,8 +103,8 @@ export function InventoryPage() {
                       <TableRow key={vpc.name}>
                         <TableCell>{vpc.name}</TableCell>
                         <TableCell className="font-mono text-xs">{renderCell('—', ret?.id)}</TableCell>
-                        <TableCell>{vpc.cidr}</TableCell>
-                        <TableCell>{PLAN.region}</TableCell>
+                        <TableCell>{renderCell(vpc.cidr, ret?.cidr)}</TableCell>
+                        <TableCell>{renderCell(PLAN.region, inventory?.region)}</TableCell>
                         <TableCell>{renderCell('—', ret?.state)}</TableCell>
                         <TableCell>{vpc.purpose}</TableCell>
                       </TableRow>
@@ -122,9 +147,9 @@ export function InventoryPage() {
                         <TableCell>{s.name}</TableCell>
                         <TableCell className="font-mono text-xs">{renderCell('—', ret?.id)}</TableCell>
                         <TableCell>{s.vpcName}</TableCell>
-                        <TableCell>{s.cidr}</TableCell>
-                        <TableCell>{s.az}</TableCell>
-                        <TableCell>{s.mapPublicIpOnLaunch ? 'Yes' : 'No'}</TableCell>
+                        <TableCell>{renderCell(s.cidr, ret?.cidr)}</TableCell>
+                        <TableCell>{renderCell(s.az, ret?.az)}</TableCell>
+                        <TableCell>{renderCell(String(s.mapPublicIpOnLaunch), ret?.mapPublicIpOnLaunch === null || ret?.mapPublicIpOnLaunch === undefined ? undefined : String(ret.mapPublicIpOnLaunch))}</TableCell>
                         <TableCell>{s.purpose}</TableCell>
                       </TableRow>
                     );
@@ -165,9 +190,11 @@ export function InventoryPage() {
                       <TableRow key={inst.name}>
                         <TableCell>{inst.name}</TableCell>
                         <TableCell className="font-mono text-xs">{renderCell('—', ret?.id)}</TableCell>
-                        <TableCell className="font-mono text-xs">{inst.privateIp}</TableCell>
-                        <TableCell className="font-mono text-xs">{ret ? (ret.publicIp || 'none') : (inst.publicIp ? 'Yes (after deploy)' : 'No')}</TableCell>
-                        <TableCell>{inst.instanceType}</TableCell>
+                        <TableCell className="font-mono text-xs">{renderCell(inst.privateIp, ret?.privateIp)}</TableCell>
+                        <TableCell className="font-mono text-xs">{ret
+                          ? ret.publicIp === undefined ? 'Unknown / not supplied' : ret.publicIp || 'None'
+                          : inventory ? 'Unknown / not supplied' : (inst.publicIp ? 'Yes (after deploy)' : 'No')}</TableCell>
+                        <TableCell>{renderCell(inst.instanceType, ret?.instanceType)}</TableCell>
                         <TableCell>{renderCell('—', ret?.state)}</TableCell>
                         <TableCell>{inst.purpose}</TableCell>
                       </TableRow>
@@ -204,9 +231,13 @@ export function InventoryPage() {
                         <TableCell>{rt.vpcName}</TableCell>
                         <TableCell>{rt.associatedSubnet}</TableCell>
                         <TableCell className="text-xs">
-                          {rt.routes.map((r) => (
-                            <div key={r.destination}>{r.destination} → {r.target} <Badge variant={r.phase === 1 ? 'neutral' : 'info'} className="text-[9px]">P{r.phase}</Badge></div>
-                          ))}
+                          {ret
+                            ? ret.routes.length
+                              ? ret.routes.map((route) => <div key={route.destination}>{route.destination} → {route.target} <Badge variant={route.state === 'active' ? 'success' : 'warning'} className="text-[9px]">{route.state}</Badge></div>)
+                              : 'Unknown / not supplied'
+                            : inventory ? 'Unknown / not supplied' : rt.routes.map((route) => (
+                              <div key={route.destination}>{route.destination} → {route.target} <Badge variant={route.phase === 1 ? 'neutral' : 'info'} className="text-[9px]">P{route.phase}</Badge></div>
+                            ))}
                         </TableCell>
                         <TableCell>{rt.purpose}</TableCell>
                       </TableRow>
@@ -239,7 +270,9 @@ export function InventoryPage() {
                       <TableRow key={igw.name}>
                         <TableCell>{igw.name}</TableCell>
                         <TableCell className="font-mono text-xs">{renderCell('—', ret?.id)}</TableCell>
-                        <TableCell>{igw.vpcName}</TableCell>
+                        <TableCell>{ret
+                          ? inventory?.vpcs.find((vpc) => vpc.id === ret.attachedVpcId)?.name || ret.attachedVpcId || 'Unknown / not supplied'
+                          : inventory ? 'Unknown / not supplied' : igw.vpcName}</TableCell>
                         <TableCell>{renderCell('—', ret?.state)}</TableCell>
                         <TableCell>{igw.purpose}</TableCell>
                       </TableRow>
@@ -276,9 +309,13 @@ export function InventoryPage() {
                         <TableCell>{sg.vpcName}</TableCell>
                         <TableCell>{sg.attachedInstance}</TableCell>
                         <TableCell className="text-xs">
-                          {sg.rules.filter((r) => r.direction === 'inbound').map((r) => (
-                            <div key={r.description}>{r.protocol.toUpperCase()} {r.fromPort} from {r.source}</div>
-                          ))}
+                          {ret
+                            ? ret.rules.filter((rule) => rule.direction === 'inbound').length
+                              ? ret.rules.filter((rule) => rule.direction === 'inbound').map((rule) => <div key={`${rule.protocol}-${rule.fromPort}-${rule.source}`}>{rule.protocol.toUpperCase()} {rule.fromPort} from {rule.source}</div>)
+                              : 'Unknown / not supplied'
+                            : inventory ? 'Unknown / not supplied' : sg.rules.filter((rule) => rule.direction === 'inbound').map((rule) => (
+                              <div key={rule.description}>{rule.protocol.toUpperCase()} {rule.fromPort} from {rule.source}</div>
+                            ))}
                         </TableCell>
                         <TableCell>{sg.purpose}</TableCell>
                       </TableRow>
@@ -309,8 +346,8 @@ export function InventoryPage() {
                   <TableRow>
                     <TableCell>{PLAN.peering.name}</TableCell>
                     <TableCell className="font-mono text-xs">{renderCell('—', inventory?.peering?.id)}</TableCell>
-                    <TableCell>{PLAN.peering.requester} ({PLAN.peering.requesterCidr})</TableCell>
-                    <TableCell>{PLAN.peering.accepter} ({PLAN.peering.accepterCidr})</TableCell>
+                    <TableCell>{inventory?.vpcs.find((vpc) => vpc.id === inventory.peering?.requesterVpcId)?.name || (inventory ? 'Unknown / not supplied' : PLAN.peering.requester)} ({inventory?.peering?.requesterCidr || (inventory ? 'Unknown / not supplied' : PLAN.peering.requesterCidr)})</TableCell>
+                    <TableCell>{inventory?.vpcs.find((vpc) => vpc.id === inventory.peering?.accepterVpcId)?.name || (inventory ? 'Unknown / not supplied' : PLAN.peering.accepter)} ({inventory?.peering?.accepterCidr || (inventory ? 'Unknown / not supplied' : PLAN.peering.accepterCidr)})</TableCell>
                     <TableCell>{renderCell('—', inventory?.peering?.statusCode)}</TableCell>
                     <TableCell>Yes / Yes</TableCell>
                   </TableRow>

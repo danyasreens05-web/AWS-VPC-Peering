@@ -2,6 +2,51 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer utilities {
+  .dashboard-content .text-slate-400,
+  .dashboard-content .text-slate-500 {
+    color: #475569;
+  }
+
+  .dashboard-content [class~="text-[8px]"],
+  .dashboard-content [class~="text-[9px]"],
+  .dashboard-content [class~="text-[10px]"] {
+    font-size: 0.6875rem;
+    line-height: 1rem;
+  }
+}
+
+.topology-node:focus {
+  outline: none;
+}
+
+.topology-node:focus > rect:first-child {
+  stroke: #b45309;
+  stroke-width: 4;
+}
+
+.topology-svg text {
+  font-size: 11px !important;
+}
+
+.topology-svg text[fill="#94a3b8"],
+.topology-svg text[fill="#999"],
+.topology-svg text[fill="#666"] {
+  fill: #475569 !important;
+}
+
+.topology-svg text[fill="#FF9900"] {
+  fill: #92400e !important;
+}
+
+.topology-svg text[fill="#38BDF8"] {
+  fill: #0369a1 !important;
+}
+
+.topology-svg text[fill="#22C55E"] {
+  fill: #15803d !important;
+}
+
 @media print {
   body { background: white !important; }
   .no-print { display: none !important; }

@@ -8,11 +8,20 @@ export function RouteTablePage() {
 
   const getRetRouteTable = (name: string) => inventory?.routeTables.find((r) => r.name === name);
   const getRetSubnetId = (name: string) => inventory?.subnets.find((s) => s.name === name)?.id;
+  const privateA = getRetRouteTable('ewb-rt-a-private');
+  const privateB = getRetRouteTable('ewb-rt-b-private');
+  const validPeerRoute = (table: typeof privateA, cidr: string) => Boolean(table?.routes.some((route) =>
+    route.destination === cidr && route.state === 'active' && (route.target === inventory?.peering?.id || route.target === PLAN.peering.name)
+  ));
+  const asymmetric = inventory ? validPeerRoute(privateA, '10.20.0.0/16') !== validPeerRoute(privateB, '10.10.0.0/16') : false;
+  const bDefaultInternetRoute = getRetRouteTable('ewb-rt-b-private')?.routes.find((route) =>
+    route.destination === '0.0.0.0/0' && /^(igw-|nat-|ewb-igw|ewb-nat)/i.test(route.target)
+  );
 
   const routeTypeColor = (target: string) => {
     if (target === 'local') return 'neutral';
     if (target.includes('igw')) return 'info';
-    if (target.includes('peer')) return 'success';
+    if (target.includes('peer') || target.startsWith('pcx-')) return 'success';
     return 'default';
   };
 
@@ -21,6 +30,14 @@ export function RouteTablePage() {
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Route Table Manager</h1>
         <p className="mt-1 text-sm text-slate-500">Route tables, their subnet associations, and the return-route concept.</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Badge variant={!inventory ? 'outline' : asymmetric ? 'danger' : validPeerRoute(privateA, '10.20.0.0/16') && validPeerRoute(privateB, '10.10.0.0/16') ? 'success' : 'warning'}>
+            {!inventory ? 'Peering routes: unknown' : asymmetric ? 'Asymmetric routing detected' : validPeerRoute(privateA, '10.20.0.0/16') && validPeerRoute(privateB, '10.10.0.0/16') ? 'Symmetric private routes' : 'Private peer route missing'}
+          </Badge>
+          <Badge variant={!inventory ? 'outline' : bDefaultInternetRoute ? 'danger' : inventory.natGateways === undefined ? 'warning' : 'success'}>
+            {!inventory ? 'Air-Gap: unknown' : bDefaultInternetRoute ? `Air-Gap failed: ${bDefaultInternetRoute.target}` : inventory.natGateways === undefined ? 'Air-Gap partial: NAT inventory unavailable' : 'Air-Gap verified: no default IGW/NAT route'}
+          </Badge>
+        </div>
       </div>
 
       {/* Legend */}
@@ -87,19 +104,20 @@ export function RouteTablePage() {
 
                 <div className="space-y-2">
                   <p className="text-xs font-semibold text-slate-700">Routes</p>
-                  {rt.routes.map((route) => {
+                  {(ret?.routes.length ? ret.routes : rt.routes).map((route) => {
+                    const configuredRoute = rt.routes.find((configured) => configured.destination === route.destination);
                     const retRoute = ret?.routes.find((r) => r.destination === route.destination);
                     const isActive = retRoute?.state === 'active';
-                    const isMissing = inventory && route.phase === 2 && !retRoute;
+                    const isMissing = inventory && configuredRoute?.phase === 2 && !retRoute;
                     return (
                       <div key={route.destination} className={`rounded-md border p-2 text-xs ${isMissing ? 'border-red-300 bg-red-50' : 'border-slate-200'}`}>
                         <div className="flex items-center justify-between">
                           <span className="font-mono">{route.destination}</span>
-                          <Badge variant={routeTypeColor(route.target)} className="text-[9px]">{route.target}</Badge>
+                          <Badge variant={routeTypeColor(retRoute?.target || route.target)} className="text-[9px]">{retRoute?.target || route.target}</Badge>
                         </div>
-                        <p className="mt-1 text-slate-500">{route.explanation}</p>
+                        {configuredRoute?.explanation && <p className="mt-1 text-slate-500">{configuredRoute.explanation}</p>}
                         <div className="mt-1 flex items-center gap-2">
-                          <Badge variant={route.phase === 1 ? 'neutral' : 'info'} className="text-[9px]">Phase {route.phase}</Badge>
+                          {configuredRoute && <Badge variant={configuredRoute.phase === 1 ? 'neutral' : 'info'} className="text-[9px]">Phase {configuredRoute.phase}</Badge>}
                           {inventory && retRoute && (
                             <Badge variant={isActive ? 'success' : 'danger'} className="text-[9px]">State: {retRoute.state}</Badge>
                           )}
